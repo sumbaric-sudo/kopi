@@ -9,6 +9,7 @@ import {
   FlaskConical,
   Home,
   LineChart,
+  Lock,
   LogOut,
   Moon,
   Plus,
@@ -19,6 +20,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { PWAInstallModalButton } from './components/PWAInstallModal';
+import { ResearcherPasswordModal } from './components/ResearcherPasswordModal';
 import {
   DEMO_ADMIN_UID,
   DEMO_ANNOUNCEMENTS,
@@ -222,6 +224,12 @@ export default function App() {
   const [openQuickHarvestSignal, setOpenQuickHarvestSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [logoImgError, setLogoImgError] = useState(false);
+  const [researcherToken, setResearcherToken] = useState<string | null>(null);
+  const [researcherGateAction, setResearcherGateAction] = useState<'auth_demo' | 'switch_persona' | null>(null);
+  const researcherTokenRef = useRef<string | null>(null);
+  const isDemoModeRef = useRef(false);
+  researcherTokenRef.current = researcherToken;
+  isDemoModeRef.current = isDemoMode;
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const showNotice = useCallback((msg: string) => {
@@ -260,7 +268,7 @@ export default function App() {
   useEffect(() => {
     if (!isDemoMode || blocks.length === 0) return;
     const snap: DemoSnapshot = {
-      persona: activePersona,
+      persona: 'farmer_binaan',
       detailMode,
       activeBlockId,
       coopSettings,
@@ -297,15 +305,22 @@ export default function App() {
   ]);
 
   const enterDemoMode = useCallback(
-    (persona: 'farmer_binaan' | 'researcher_admin' = 'farmer_binaan', useStored = true) => {
+    (
+      persona: 'farmer_binaan' | 'researcher_admin' = 'farmer_binaan',
+      useStored = true,
+      verifiedToken?: string | null
+    ) => {
+      const hasToken = Boolean(verifiedToken ?? researcherTokenRef.current);
+      const effectivePersona: 'farmer_binaan' | 'researcher_admin' =
+        persona === 'researcher_admin' && hasToken ? 'researcher_admin' : 'farmer_binaan';
       const stored = useStored ? readPersistedDemo() : null;
-      const snap = stored || buildInitialDemoSnapshot(persona);
-      const effectivePersona = stored ? snap.persona : persona;
+      const snap = stored || buildInitialDemoSnapshot(effectivePersona);
       const demoUser =
         snap.members.find((m) =>
           effectivePersona === 'researcher_admin' ? m.uid === DEMO_ADMIN_UID : m.uid === DEMO_USER_UID
         ) || snap.members[0];
 
+      isDemoModeRef.current = true;
       setIsDemoMode(true);
       setUserProfile(demoUser);
       setActivePersona(effectivePersona);
@@ -406,13 +421,16 @@ export default function App() {
       }
       const profile = await ensureCloudUserProfile(firebaseUser, pendingRegRef.current);
       setUserProfile(profile);
-      setActivePersona(profile.role);
+      setActivePersona('farmer_binaan');
       setDetailMode(profile.detailMode || 'sederhana');
-      setActiveTab(profile.role === 'researcher_admin' ? 'peneliti' : 'beranda');
+      setActiveTab('beranda');
       if (profile.approvalStatus === 'approved') {
         try {
           setWorkspaceError(null);
           await hydrateCloudWorkspace(profile);
+          if (profile.role === 'researcher_admin') {
+            setResearcherGateAction('switch_persona');
+          }
         } catch (wsErr) {
           setWorkspaceError(
             formatUiError(wsErr, 'Gagal memuat data kebun dari cloud. Periksa koneksi internet Anda.')
@@ -427,13 +445,16 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1' || params.get('demo') === '1') {
-      const requestedPersona = params.get('persona') === 'peneliti' ? 'researcher_admin' : 'farmer_binaan';
-      enterDemoMode(requestedPersona, true);
+      enterDemoMode('farmer_binaan', true);
+      if (params.get('persona') === 'peneliti') {
+        setResearcherGateAction('switch_persona');
+      }
       return;
     }
 
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
+        if (isDemoModeRef.current) return;
         setUserProfile(null);
         setBlocks([]);
         setWorkspaceError(null);
@@ -528,6 +549,12 @@ export default function App() {
     setMenuOpen(false);
     setWorkspaceError(null);
     setErrorNotice(null);
+    researcherTokenRef.current = null;
+    isDemoModeRef.current = false;
+    setResearcherToken(null);
+    setResearcherGateAction(null);
+    setActivePersona('farmer_binaan');
+    setActiveTab('beranda');
     if (isDemoMode) {
       setIsDemoMode(false);
       setUserProfile(null);
@@ -873,13 +900,45 @@ export default function App() {
   };
 
   const handleSwitchPersona = (persona: 'farmer_binaan' | 'researcher_admin') => {
-    setActivePersona(persona);
+    setMenuOpen(false);
     if (persona === 'researcher_admin') {
+      if (!researcherToken) {
+        setResearcherGateAction('switch_persona');
+        return;
+      }
+      setActivePersona('researcher_admin');
       setActiveTab('peneliti');
-    } else if (activeTab === 'peneliti') {
+      return;
+    }
+    setActivePersona('farmer_binaan');
+    if (activeTab === 'peneliti') {
+      setActiveTab('beranda');
+    }
+  };
+
+  const handleLockResearcherMode = () => {
+    researcherTokenRef.current = null;
+    setResearcherToken(null);
+    setActivePersona('farmer_binaan');
+    if (activeTab === 'peneliti') {
       setActiveTab('beranda');
     }
     setMenuOpen(false);
+    showNotice('Mode Peneliti dikunci kembali.');
+  };
+
+  const handleResearcherUnlocked = (token: string) => {
+    const action = researcherGateAction;
+    researcherTokenRef.current = token;
+    setResearcherToken(token);
+    setResearcherGateAction(null);
+    if (action === 'auth_demo') {
+      enterDemoMode('researcher_admin', true, token);
+      return;
+    }
+    setActivePersona('researcher_admin');
+    setActiveTab('peneliti');
+    showNotice('Akses Mode Peneliti berhasil dibuka.');
   };
 
   const handleExportBackupJson = () => {
@@ -974,17 +1033,30 @@ export default function App() {
   // Gate 1: Google Auth / Pending Approval
   if (!userProfile || userProfile.approvalStatus !== 'approved') {
     return (
-      <AuthGateView
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        authLoading={authLoading}
-        authError={authError}
-        pendingProfile={userProfile}
-        onGoogleLogin={handleGoogleLogin}
-        onRefreshApproval={handleRefreshApproval}
-        onSignOut={handleSignOut}
-        onEnterDemoMode={(role) => enterDemoMode(role || 'farmer_binaan', true)}
-      />
+      <>
+        <AuthGateView
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          authLoading={authLoading}
+          authError={authError}
+          pendingProfile={userProfile}
+          onGoogleLogin={handleGoogleLogin}
+          onRefreshApproval={handleRefreshApproval}
+          onSignOut={handleSignOut}
+          onEnterDemoMode={(role) => {
+            if (role === 'researcher_admin' && !researcherToken) {
+              setResearcherGateAction('auth_demo');
+              return;
+            }
+            enterDemoMode(role || 'farmer_binaan', true);
+          }}
+        />
+        <ResearcherPasswordModal
+          open={researcherGateAction !== null}
+          onClose={() => setResearcherGateAction(null)}
+          onUnlocked={handleResearcherUnlocked}
+        />
+      </>
     );
   }
 
@@ -1011,7 +1083,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => enterDemoMode(userProfile.role === 'researcher_admin' ? 'researcher_admin' : 'farmer_binaan', true)}
+              onClick={() => enterDemoMode('farmer_binaan', true)}
               className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
             >
               Mode Pratinjau
@@ -1046,7 +1118,7 @@ export default function App() {
   }
 
   const canSwitchToResearcher = isDemoMode || userProfile.role === 'researcher_admin';
-  const showResearcherTab = canSwitchToResearcher && activePersona === 'researcher_admin';
+  const showResearcherTab = canSwitchToResearcher && activePersona === 'researcher_admin' && Boolean(researcherToken);
 
   const navTabs: { id: MainTabId; label: string; mobileLabel: string; icon: React.ReactNode }[] = [
     ...(showResearcherTab
@@ -1221,15 +1293,26 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleSwitchPersona('researcher_admin')}
-                          className={`min-h-[34px] px-2 py-1 rounded-lg font-semibold ${
-                            activePersona === 'researcher_admin'
+                          className={`min-h-[34px] px-2 py-1 rounded-lg font-semibold flex items-center justify-center gap-1 ${
+                            showResearcherTab
                               ? 'bg-[#1B4332] text-white'
                               : 'border border-slate-200 dark:border-slate-700'
                           }`}
                         >
-                          Peneliti / Admin
+                          {!researcherToken && <Lock className="w-3 h-3" aria-hidden="true" />}
+                          <span>Peneliti / Admin</span>
                         </button>
                       </div>
+                      {researcherToken && (
+                        <button
+                          type="button"
+                          onClick={handleLockResearcherMode}
+                          className="w-full min-h-[30px] px-2 py-1 rounded-lg text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 flex items-center justify-center gap-1"
+                        >
+                          <Lock className="w-3 h-3" aria-hidden="true" />
+                          <span>Kunci Mode Peneliti</span>
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1391,12 +1474,13 @@ export default function App() {
               >
                 Daftarkan Blok Kebun Baru
               </button>
-              {showResearcherTab && (
+              {canSwitchToResearcher && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('peneliti')}
-                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                  onClick={() => handleSwitchPersona('researcher_admin')}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                 >
+                  {!researcherToken && <Lock className="w-3.5 h-3.5" aria-hidden="true" />}
                   Buka Monitoring Riset
                 </button>
               )}
@@ -1521,6 +1605,12 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <ResearcherPasswordModal
+        open={researcherGateAction !== null}
+        onClose={() => setResearcherGateAction(null)}
+        onUnlocked={handleResearcherUnlocked}
+      />
     </div>
   );
 }

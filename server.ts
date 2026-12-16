@@ -11,6 +11,7 @@ import {
   mergeHybrid5DayForecast,
   normalizeBmkgAdm4,
 } from './src/domain/weatherHybrid';
+import { ResearcherAuthService } from './src/server/researcherAuth';
 import type { WeatherForecastDay } from './src/types/coffee';
 
 dotenv.config();
@@ -142,10 +143,55 @@ function getGeminiClient(): GoogleGenAI | null {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '8mb' }));
+  const researcherAuth = new ResearcherAuthService();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'buku-pakar-kopi' });
+  });
+
+  // Researcher Mode Password Gate (verified strictly on server; Bearer token stored in React memory only)
+  app.get('/api/researcher/status', (_req, res) => {
+    res.json(researcherAuth.getStatus());
+  });
+
+  app.post('/api/researcher/setup', (req, res) => {
+    const rawPassword = (req.body as { password?: unknown })?.password;
+    if (typeof rawPassword !== 'string') {
+      res.status(400).json({ error: 'Format password tidak valid.' });
+      return;
+    }
+    const result = researcherAuth.setupInitialPassword(rawPassword);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ok: true, token: result.token, expiresAt: result.expiresAt });
+  });
+
+  app.post('/api/researcher/verify', (req, res) => {
+    const rawPassword = (req.body as { password?: unknown })?.password;
+    if (typeof rawPassword !== 'string') {
+      res.status(400).json({ error: 'Format password tidak valid.' });
+      return;
+    }
+    const clientKey = req.ip || 'local';
+    const result = researcherAuth.verifyPassword(rawPassword, clientKey);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, code: result.code });
+      return;
+    }
+    res.json({ ok: true, token: result.token, expiresAt: result.expiresAt });
+  });
+
+  app.get('/api/researcher/session', (req, res) => {
+    const valid = researcherAuth.verifySessionToken(req.headers.authorization);
+    if (!valid) {
+      res.status(401).json({ authorized: false, error: 'Sesi Mode Peneliti tidak aktif atau kedaluwarsa.' });
+      return;
+    }
+    res.json({ authorized: true });
   });
 
   // Kemendagri / BMKG adm4 Region Proxy Routes
