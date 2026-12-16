@@ -1,0 +1,6 @@
+{
+  "name": "Buku Pakar Kopi",
+  "description": "Sistem Pendukung Keputusan & Manajemen Kebun Kopi (Arabika, Robusta, Liberika) berbasis agronomi Puslitkoka, dosis pupuk presisi, Dokter Kopi v1.9, konversi panen Green Bean 12,5% KA SNI, buku kas terstruktur, dan dasbor monitoring koperasi & penelitian.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

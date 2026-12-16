@@ -1,0 +1,290 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator / researcher UID registry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Member profile with cooperative approval workflow and UI preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "villageName": { "type": "string", "maxLength": 120 },
+        "farmerGroup": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["farmer_binaan", "researcher_admin"] },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "suspended", "rejected"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "memberCode": { "type": "string", "maxLength": 40 },
+        "detailMode": { "type": "string", "enum": ["sederhana", "profesional"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "CoopSettings": {
+      "title": "CoopSettings",
+      "description": "Cooperative global settings including monthly dues amount and due day.",
+      "type": "object",
+      "properties": {
+        "coopName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "defaultMonthlyAmountIdr": { "type": "number" },
+        "dueDayOfMonth": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["coopName", "defaultMonthlyAmountIdr", "dueDayOfMonth", "updatedAt", "updatedBy"]
+    },
+    "CoopDueRecord": {
+      "title": "CoopDueRecord",
+      "description": "Monthly cooperative cash due status per member.",
+      "type": "object",
+      "properties": {
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "integer" },
+        "month": { "type": "integer" },
+        "status": { "type": "string", "enum": ["paid", "unpaid", "waived"] },
+        "amountIdr": { "type": "number" },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["memberUid", "year", "month", "status", "amountIdr", "updatedAt", "updatedBy"]
+    },
+    "CoopAnnouncement": {
+      "title": "CoopAnnouncement",
+      "description": "Cooperative announcement and field schedule item.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "body": { "type": "string", "minLength": 3, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["penting", "jadwal", "info"] },
+        "eventDate": { "type": "string", "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 150 },
+        "targetGroup": { "type": "string", "maxLength": 120 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "authorUid", "createdAt", "updatedAt"]
+    },
+    "CoffeeBlock": {
+      "title": "CoffeeBlock",
+      "description": "Coffee estate plot / block profile with agronomic, soil, shade, and coordinate parameters.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "blockName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "villageName": { "type": "string", "maxLength": 120 },
+        "farmerGroup": { "type": "string", "maxLength": 120 },
+        "species": { "type": "string", "enum": ["arabika", "robusta", "liberika"] },
+        "cultivarId": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "areaHa": { "type": "number" },
+        "treeCount": { "type": "integer" },
+        "spacingLabel": { "type": "string", "maxLength": 60 },
+        "shadeType": { "type": "string", "maxLength": 60 },
+        "shadePercent": { "type": "number" },
+        "elevationMdpl": { "type": "number" },
+        "plantYear": { "type": "integer" },
+        "soilType": { "type": "string", "enum": ["andisol", "latosol", "podsolik", "alluvial"] },
+        "soilPh": { "type": "number" },
+        "topography": { "type": "string", "enum": ["datar", "bergelombang", "berbukit"] },
+        "seedQuality": { "type": "string", "enum": ["unggul_puslitkoka", "lokal_seleksi"] },
+        "treatmentProgram": { "type": "string", "enum": ["terpadu_puslitkoka", "demplot_naungan", "kontrol_swadaya"] },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "bmkgAdm4Code": { "type": "string", "minLength": 13, "maxLength": 20, "pattern": "^[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}\\.[0-9]{4}$" },
+        "bmkgAdm4Label": { "type": "string", "maxLength": 160 },
+        "weatherRegime": { "type": "string", "enum": ["optimal", "hujan_lebat", "kemarau"] },
+        "leafN": { "type": "number" },
+        "leafP": { "type": "number" },
+        "leafK": { "type": "number" },
+        "leafMg": { "type": "number" },
+        "kioskPrices": { "type": "object" },
+        "hotspotRows": { "type": "integer" },
+        "hotspotCols": { "type": "integer" },
+        "isArchived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "farmerName",
+        "blockName",
+        "species",
+        "cultivarId",
+        "areaHa",
+        "treeCount",
+        "elevationMdpl",
+        "plantYear",
+        "soilType",
+        "topography",
+        "seedQuality",
+        "treatmentProgram",
+        "latitude",
+        "longitude",
+        "weatherRegime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FertilizationLog": {
+      "title": "FertilizationLog",
+      "description": "Realization log of fertilizer application on a coffee block.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 30 },
+        "stageCode": { "type": "string", "maxLength": 60 },
+        "fertilizerType": { "type": "string", "maxLength": 60 },
+        "brandName": { "type": "string", "maxLength": 100 },
+        "totalKg": { "type": "number" },
+        "sacks50kg": { "type": "number" },
+        "totalCostIdr": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockId", "date", "stageCode", "fertilizerType", "totalKg", "totalCostIdr", "createdAt"]
+    },
+    "HarvestLog": {
+      "title": "HarvestLog",
+      "description": "Coffee harvest batch with cherry to parchment (HS) and green bean 12.5% KA SNI conversion.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 30 },
+        "cherryKg": { "type": "number" },
+        "redCherryPercent": { "type": "number" },
+        "processMethod": { "type": "string", "enum": ["natural", "honey", "full_washed", "semi_washed"] },
+        "defectPercent": { "type": "number" },
+        "moisturePercent": { "type": "number" },
+        "parchmentHsKg": { "type": "number" },
+        "greenBeanKg": { "type": "number" },
+        "pricePerKgIdr": { "type": "number" },
+        "priceUnit": { "type": "string", "enum": ["cherry", "green_bean"] },
+        "grossRevenueIdr": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockId", "date", "cherryKg", "redCherryPercent", "processMethod", "greenBeanKg", "grossRevenueIdr", "createdAt"]
+    },
+    "CashbookEntry": {
+      "title": "CashbookEntry",
+      "description": "Structured farm cashbook transaction entry.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 30 },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 300 },
+        "amountIdr": { "type": "number" },
+        "linkedHarvestId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockId", "date", "type", "category", "description", "amountIdr", "createdAt"]
+    },
+    "FieldLog": {
+      "title": "FieldLog",
+      "description": "Dokter Kopi field screening report with evidence score gate.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 30 },
+        "category": { "type": "string", "enum": ["deficiency", "opt", "pruning", "shade"] },
+        "targetId": { "type": "string", "maxLength": 80 },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "evidenceScore": { "type": "number" },
+        "gateTier": { "type": "string", "maxLength": 60 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "affectedTreesCount": { "type": "integer" },
+        "actionTaken": { "type": "string", "maxLength": 500 },
+        "recheckDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["active", "monitoring", "resolved"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockId", "date", "category", "targetId", "targetName", "evidenceScore", "severity", "status", "createdAt"]
+    },
+    "HotspotTree": {
+      "title": "HotspotTree",
+      "description": "Row x Tree chronic pest/disease hotspot marker on a coffee block.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "blockId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rowIndex": { "type": "integer" },
+        "treeIndex": { "type": "integer" },
+        "optType": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["active", "handling", "resolved"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockId", "rowIndex", "treeIndex", "optType", "status", "severity", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin and lead researcher UIDs."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Cooperative member profiles and approval status."
+    },
+    "/coop_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CoopSettings" },
+      "description": "Global cooperative configuration document."
+    },
+    "/coop_dues/{dueId}": {
+      "schema": { "$ref": "#/entities/CoopDueRecord" },
+      "description": "Monthly cooperative dues records keyed by member and period."
+    },
+    "/coop_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/CoopAnnouncement" },
+      "description": "Official cooperative announcements and schedules."
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/CoffeeBlock" },
+      "description": "Registered coffee plantation blocks."
+    },
+    "/blocks/{blockId}/fertilization_logs/{logId}": {
+      "schema": { "$ref": "#/entities/FertilizationLog" },
+      "description": "Fertilization history for a coffee block."
+    },
+    "/blocks/{blockId}/harvest_logs/{logId}": {
+      "schema": { "$ref": "#/entities/HarvestLog" },
+      "description": "Harvest and post-harvest conversion logs for a coffee block."
+    },
+    "/blocks/{blockId}/cashbook_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/CashbookEntry" },
+      "description": "Structured cashbook income and expense entries for a coffee block."
+    },
+    "/blocks/{blockId}/field_logs/{logId}": {
+      "schema": { "$ref": "#/entities/FieldLog" },
+      "description": "Dokter Kopi field screening and PHT intervention logs."
+    },
+    "/blocks/{blockId}/hotspot_trees/{treeId}": {
+      "schema": { "$ref": "#/entities/HotspotTree" },
+      "description": "Spatial Row x Tree chronic pest hotspot markers."
+    }
+  }
+}
