@@ -6,6 +6,8 @@ import { estimateCoffeeRab } from '../domain/fertilizerEngine';
 import { COFFEE_REGION_PRESETS } from '../domain/locationUtils';
 import { normalizeBmkgAdm4 } from '../domain/weatherHybrid';
 import { formatIdr, formatNumber } from '../utils/formatters';
+import { fetchIpLocationSafe, fetchWeatherHybridSafe } from '../utils/locationWeatherClient';
+import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CoffeeBlock,
   CoffeeSpecies,
@@ -52,22 +54,22 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
   const [farmerGroup, setFarmerGroup] = useState(initialBlock?.farmerGroup || defaultFarmerGroup);
   const [species, setSpecies] = useState<CoffeeSpecies>(initialBlock?.species || 'arabika');
   const [cultivarId, setCultivarId] = useState(initialBlock?.cultivarId || 'arabika_s795');
-  const [areaHa, setAreaHa] = useState(String(initialBlock?.areaHa ?? 1.0));
+  const [areaHa, setAreaHa] = useState(formatDecimalDraft(initialBlock?.areaHa ?? 1.0));
   const [treeCount, setTreeCount] = useState(String(initialBlock?.treeCount ?? 1600));
   const [spacingLabel, setSpacingLabel] = useState(initialBlock?.spacingLabel || '2,5 × 2,5 m');
   const [shadeType, setShadeType] = useState(initialBlock?.shadeType || 'Lamtoro (Leucaena)');
-  const [shadePercent, setShadePercent] = useState(String(initialBlock?.shadePercent ?? 35));
-  const [elevationMdpl, setElevationMdpl] = useState(String(initialBlock?.elevationMdpl ?? 1300));
+  const [shadePercent, setShadePercent] = useState(formatDecimalDraft(initialBlock?.shadePercent ?? 35));
+  const [elevationMdpl, setElevationMdpl] = useState(formatDecimalDraft(initialBlock?.elevationMdpl ?? 1300));
   const [plantYear, setPlantYear] = useState(String(initialBlock?.plantYear ?? 2020));
   const [soilType, setSoilType] = useState<SoilType>(initialBlock?.soilType || 'andisol');
-  const [soilPh, setSoilPh] = useState(String(initialBlock?.soilPh ?? 5.6));
+  const [soilPh, setSoilPh] = useState(formatDecimalDraft(initialBlock?.soilPh ?? 5.6));
   const [topography, setTopography] = useState<Topography>(initialBlock?.topography || 'bergelombang');
   const [seedQuality, setSeedQuality] = useState<SeedQuality>(initialBlock?.seedQuality || 'unggul_puslitkoka');
   const [treatmentProgram, setTreatmentProgram] = useState<TreatmentProgram>(
     initialBlock?.treatmentProgram || 'terpadu_puslitkoka'
   );
-  const [latitude, setLatitude] = useState(String(initialBlock?.latitude ?? 4.5972));
-  const [longitude, setLongitude] = useState(String(initialBlock?.longitude ?? 96.8195));
+  const [latitude, setLatitude] = useState(formatDecimalDraft(initialBlock?.latitude ?? 4.5972));
+  const [longitude, setLongitude] = useState(formatDecimalDraft(initialBlock?.longitude ?? 96.8195));
   const [bmkgAdm4Code, setBmkgAdm4Code] = useState<string | undefined>(initialBlock?.bmkgAdm4Code);
   const [bmkgAdm4Label, setBmkgAdm4Label] = useState<string | undefined>(initialBlock?.bmkgAdm4Label);
   const [weatherRegime, setWeatherRegime] = useState<WeatherRegime>(initialBlock?.weatherRegime || 'optimal');
@@ -81,9 +83,11 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
   const availableCultivars = getCultivarsBySpecies(species);
   const activeCultivar =
     availableCultivars.find((c) => c.id === cultivarId) || availableCultivars[0] || COFFEE_CULTIVARS[0];
-  const elevationNum = Number(elevationMdpl) || 0;
+  const parsedElevation = parseFlexibleDecimal(elevationMdpl);
+  const elevationNum = Number.isFinite(parsedElevation) ? parsedElevation : 0;
   const elevationCheck = assessElevationSuitability(activeCultivar, elevationNum);
-  const areaNum = Math.max(0.1, Number(areaHa) || 1);
+  const parsedAreaDraft = parseFlexibleDecimal(areaHa);
+  const areaNum = Number.isFinite(parsedAreaDraft) ? Math.max(0.05, parsedAreaDraft) : 1;
   const rabEstimate = estimateCoffeeRab(areaNum, activeCultivar.treesPerHa);
 
   const handleSpeciesChange = (nextSpecies: CoffeeSpecies) => {
@@ -97,8 +101,8 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
   };
 
   const handleDetectWeather = async () => {
-    const lat = Number(latitude);
-    const lng = Number(longitude);
+    const lat = parseFlexibleDecimal(latitude);
+    const lng = parseFlexibleDecimal(longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       setWeatherError('Koordinat lintang/bujur belum valid.');
       return;
@@ -106,16 +110,12 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
     setWeatherLoading(true);
     setWeatherError(null);
     try {
-      const query = new URLSearchParams({
-        lat: String(lat),
-        lng: String(lng),
+      const data = await fetchWeatherHybridSafe({
+        lat,
+        lng,
+        adm4Code: bmkgAdm4Code,
       });
-      const cleanAdm4 = normalizeBmkgAdm4(bmkgAdm4Code);
-      if (cleanAdm4) query.set('adm4', cleanAdm4);
-      const resp = await fetch(`/api/weather?${query.toString()}`);
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Gagal memuat prakiraan cuaca.');
-      setWeatherInfo(data as WeatherSummary);
+      setWeatherInfo(data);
       setWeatherRegime(data.recommendedRegime);
     } catch (err) {
       setWeatherError(err instanceof Error ? err.message : 'Gagal mendeteksi cuaca.');
@@ -155,8 +155,8 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLatitude(pos.coords.latitude.toFixed(4));
-        setLongitude(pos.coords.longitude.toFixed(4));
+        setLatitude(formatDecimalDraft(Number(pos.coords.latitude.toFixed(4))));
+        setLongitude(formatDecimalDraft(Number(pos.coords.longitude.toFixed(4))));
         setWeatherInfo(null);
         setWeatherError(null);
         if (pos.coords.altitude && pos.coords.altitude > 0) {
@@ -182,13 +182,9 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
     setWeatherError(null);
     setIpLocLoading(true);
     try {
-      const resp = await fetch('/api/location/ip');
-      const json = (await resp.json()) as { lat?: number; lng?: number; city?: string; region?: string; error?: string };
-      if (!resp.ok || typeof json.lat !== 'number' || typeof json.lng !== 'number') {
-        throw new Error(json.error || 'Gagal memperkirakan lokasi jaringan.');
-      }
-      setLatitude(json.lat.toFixed(4));
-      setLongitude(json.lng.toFixed(4));
+      const json = await fetchIpLocationSafe();
+      setLatitude(formatDecimalDraft(Number(json.lat.toFixed(4))));
+      setLongitude(formatDecimalDraft(Number(json.lng.toFixed(4))));
       setWeatherInfo(null);
       const place = [json.city, json.region].filter(Boolean).join(', ');
       setWeatherError(
@@ -212,11 +208,15 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
       setFormError('Nama blok kebun kopi wajib diisi.');
       return;
     }
-    const parsedArea = Number(areaHa);
-    const parsedTrees = Math.round(Number(treeCount));
-    const parsedYear = Math.round(Number(plantYear));
-    const parsedLat = Number(latitude);
-    const parsedLng = Number(longitude);
+    const parsedArea = parseFlexibleDecimal(areaHa);
+    const parsedTreesRaw = parseFlexibleDecimal(treeCount);
+    const parsedTrees = Number.isFinite(parsedTreesRaw) ? Math.round(parsedTreesRaw) : NaN;
+    const parsedYearRaw = parseFlexibleDecimal(plantYear);
+    const parsedYear = Number.isFinite(parsedYearRaw) ? Math.round(parsedYearRaw) : NaN;
+    const parsedLat = parseFlexibleDecimal(latitude);
+    const parsedLng = parseFlexibleDecimal(longitude);
+    const parsedPh = parseFlexibleDecimal(soilPh);
+    const parsedShade = parseFlexibleDecimal(shadePercent);
 
     if (!Number.isFinite(parsedArea) || parsedArea <= 0) {
       setFormError('Luas lahan harus lebih dari 0 hektar.');
@@ -231,10 +231,8 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
     try {
       const clampedElevation = Number.isFinite(elevationNum) ? Math.max(0, Math.min(3500, elevationNum)) : 1200;
       const clampedYear = Number.isFinite(parsedYear) ? Math.max(1950, Math.min(2100, parsedYear)) : 2020;
-      const clampedPh = Number.isFinite(Number(soilPh)) ? Math.max(3.0, Math.min(9.0, Number(soilPh))) : 5.6;
-      const clampedShade = Number.isFinite(Number(shadePercent))
-        ? Math.max(0, Math.min(100, Number(shadePercent)))
-        : 30;
+      const clampedPh = Number.isFinite(parsedPh) ? Math.max(3.0, Math.min(9.0, parsedPh)) : 5.6;
+      const clampedShade = Number.isFinite(parsedShade) ? Math.max(0, Math.min(100, parsedShade)) : 30;
       const clampedLat = Number.isFinite(parsedLat) ? Math.max(-90, Math.min(90, parsedLat)) : 4.5972;
       const clampedLng = Number.isFinite(parsedLng) ? Math.max(-180, Math.min(180, parsedLng)) : 96.8195;
 
@@ -251,7 +249,7 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
         farmerGroup: (farmerGroup.trim() || 'Poktan Kopi Nusantara').slice(0, 120),
         species,
         cultivarId: activeCultivar.id,
-        areaHa: Math.max(0.05, Math.min(10000, parsedArea)),
+        areaHa: Math.max(0.05, Math.min(10000, Number(parsedArea.toFixed(2)))),
         treeCount: Math.max(1, Math.min(5000000, parsedTrees)),
         spacingLabel: (spacingLabel.trim() || '2,5 × 2,5 m').slice(0, 60),
         shadeType: (shadeType.trim() || 'Lamtoro').slice(0, 60),
@@ -414,6 +412,7 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
                 <option value="arabika">Arabika (Coffea arabica)</option>
                 <option value="robusta">Robusta (Coffea canephora)</option>
                 <option value="liberika">Liberika (Coffea liberica)</option>
+                <option value="tidak_diketahui">Tidak Diketahui / Campuran Kebun</option>
               </select>
             </div>
             <div>
@@ -439,11 +438,10 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
               </label>
               <input
                 id="blk-mdpl"
-                type="number"
-                min={0}
-                max={3500}
+                type="text"
+                inputMode="decimal"
                 value={elevationMdpl}
-                onChange={(e) => setElevationMdpl(e.target.value)}
+                onChange={(e) => setElevationMdpl(sanitizeDecimalDraft(e.target.value))}
                 className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
               />
             </div>
@@ -497,11 +495,11 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             </label>
             <input
               id="blk-area"
-              type="number"
-              step="0.05"
-              min={0.05}
+              type="text"
+              inputMode="decimal"
               value={areaHa}
-              onChange={(e) => setAreaHa(e.target.value)}
+              onChange={(e) => setAreaHa(sanitizeDecimalDraft(e.target.value))}
+              placeholder="Contoh: 1,5"
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
             />
           </div>
@@ -511,10 +509,10 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             </label>
             <input
               id="blk-trees"
-              type="number"
-              min={1}
+              type="text"
+              inputMode="numeric"
               value={treeCount}
-              onChange={(e) => setTreeCount(e.target.value)}
+              onChange={(e) => setTreeCount(sanitizeDecimalDraft(e.target.value))}
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
             />
           </div>
@@ -524,11 +522,10 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             </label>
             <input
               id="blk-year"
-              type="number"
-              min={1970}
-              max={2030}
+              type="text"
+              inputMode="numeric"
               value={plantYear}
-              onChange={(e) => setPlantYear(e.target.value)}
+              onChange={(e) => setPlantYear(sanitizeDecimalDraft(e.target.value))}
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
             />
           </div>
@@ -538,11 +535,10 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             </label>
             <input
               id="blk-shade"
-              type="number"
-              min={0}
-              max={100}
+              type="text"
+              inputMode="decimal"
               value={shadePercent}
-              onChange={(e) => setShadePercent(e.target.value)}
+              onChange={(e) => setShadePercent(sanitizeDecimalDraft(e.target.value))}
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
             />
           </div>
@@ -586,12 +582,10 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
             </label>
             <input
               id="blk-ph"
-              type="number"
-              step="0.1"
-              min={3.5}
-              max={8.5}
+              type="text"
+              inputMode="decimal"
               value={soilPh}
-              onChange={(e) => setSoilPh(e.target.value)}
+              onChange={(e) => setSoilPh(sanitizeDecimalDraft(e.target.value))}
               className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
             />
           </div>
@@ -737,11 +731,11 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
               </label>
               <input
                 id="blk-lat"
-                type="number"
-                step="0.0001"
+                type="text"
+                inputMode="decimal"
                 value={latitude}
                 onChange={(e) => {
-                  setLatitude(e.target.value);
+                  setLatitude(sanitizeDecimalDraft(e.target.value, true));
                   setWeatherInfo(null);
                 }}
                 className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
@@ -753,11 +747,11 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
               </label>
               <input
                 id="blk-lng"
-                type="number"
-                step="0.0001"
+                type="text"
+                inputMode="decimal"
                 value={longitude}
                 onChange={(e) => {
-                  setLongitude(e.target.value);
+                  setLongitude(sanitizeDecimalDraft(e.target.value, true));
                   setWeatherInfo(null);
                 }}
                 className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
@@ -775,8 +769,8 @@ export const OnboardingBlockView: React.FC<OnboardingBlockViewProps> = ({
               setWeatherInfo(null);
               setWeatherError(null);
               if (syncedCoords) {
-                setLatitude(String(syncedCoords.lat));
-                setLongitude(String(syncedCoords.lng));
+                setLatitude(formatDecimalDraft(syncedCoords.lat));
+                setLongitude(formatDecimalDraft(syncedCoords.lng));
                 if (typeof syncedCoords.mdpl === 'number') {
                   setElevationMdpl(String(syncedCoords.mdpl));
                 }

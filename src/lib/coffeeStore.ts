@@ -287,7 +287,7 @@ export async function loadCloudBlockDetails(blockId: string): Promise<{
 }> {
   const fetchSub = async <T>(sub: string): Promise<T[]> => {
     try {
-      const snap = await getDocs(query(collection(db, `blocks/${blockId}/${sub}`), limit(150)));
+      const snap = await getDocs(query(collection(db, `blocks/${blockId}/${sub}`), limit(500)));
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, `blocks/${blockId}/${sub}`);

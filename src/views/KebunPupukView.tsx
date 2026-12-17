@@ -14,12 +14,16 @@ import {
 } from 'lucide-react';
 import {
   KIOSK_PRODUCTS,
+  calculateFertilizerCostFromSackPrice,
   calculatePrecisionCoffeeDose,
   checkFertilizerIncompatibility,
   convertNutrientToKioskProduct,
+  getFertilizerBagWeightKg,
+  inferKioskKeyFromFertilizerName,
 } from '../domain/fertilizerEngine';
 import { assessElevationSuitability, getCultivarById } from '../domain/coffeeCultivars';
 import { formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { formatDecimalDraft, parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CoffeeBlock,
   DetailMode,
@@ -80,38 +84,52 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
   const [isConverterOpen, setIsConverterOpen] = useState(false);
   const [isKioskPricesOpen, setIsKioskPricesOpen] = useState(false);
 
+  const buildKioskDrafts = (pricesMap: KioskPricesMap): Record<string, string> => {
+    const drafts: Record<string, string> = {};
+    for (const p of KIOSK_PRODUCTS) {
+      drafts[p.key] = formatDecimalDraft(pricesMap[p.key] ?? p.defaultPrice50kg);
+    }
+    return drafts;
+  };
+
   // Leaf & Soil Lab Calibration (Mode Profesional)
-  const [soilPh, setSoilPh] = useState(String(block.soilPh ?? 5.6));
-  const [leafN, setLeafN] = useState(String(block.leafN ?? 2.75));
-  const [leafP, setLeafP] = useState(String(block.leafP ?? 0.16));
-  const [leafK, setLeafK] = useState(String(block.leafK ?? 2.1));
-  const [leafMg, setLeafMg] = useState(String(block.leafMg ?? 0.29));
+  const [soilPh, setSoilPh] = useState(formatDecimalDraft(block.soilPh ?? 5.6));
+  const [leafN, setLeafN] = useState(formatDecimalDraft(block.leafN ?? 2.75));
+  const [leafP, setLeafP] = useState(formatDecimalDraft(block.leafP ?? 0.16));
+  const [leafK, setLeafK] = useState(formatDecimalDraft(block.leafK ?? 2.1));
+  const [leafMg, setLeafMg] = useState(formatDecimalDraft(block.leafMg ?? 0.29));
   const [labSavedNotice, setLabSavedNotice] = useState(false);
   const [labError, setLabError] = useState<string | null>(null);
   const [labSaving, setLabSaving] = useState(false);
 
   // Kiosk Prices
   const [kioskPrices, setKioskPrices] = useState<KioskPricesMap>(block.kioskPrices || {});
+  const [kioskPriceDrafts, setKioskPriceDrafts] = useState<Record<string, string>>(() =>
+    buildKioskDrafts(block.kioskPrices || {})
+  );
   const [pricesSavedNotice, setPricesSavedNotice] = useState(false);
   const [pricesError, setPricesError] = useState<string | null>(null);
   const [pricesSaving, setPricesSaving] = useState(false);
 
   useEffect(() => {
-    setSoilPh(String(block.soilPh ?? 5.6));
-    setLeafN(String(block.leafN ?? 2.75));
-    setLeafP(String(block.leafP ?? 0.16));
-    setLeafK(String(block.leafK ?? 2.1));
-    setLeafMg(String(block.leafMg ?? 0.29));
-    setKioskPrices(block.kioskPrices || {});
+    setSoilPh(formatDecimalDraft(block.soilPh ?? 5.6));
+    setLeafN(formatDecimalDraft(block.leafN ?? 2.75));
+    setLeafP(formatDecimalDraft(block.leafP ?? 0.16));
+    setLeafK(formatDecimalDraft(block.leafK ?? 2.1));
+    setLeafMg(formatDecimalDraft(block.leafMg ?? 0.29));
+    const nextPrices = block.kioskPrices || {};
+    setKioskPrices(nextPrices);
+    setKioskPriceDrafts(buildKioskDrafts(nextPrices));
   }, [block.id, block.soilPh, block.leafN, block.leafP, block.leafK, block.leafMg, block.kioskPrices]);
 
   // Kiosk Converter
   const [convNutrient, setConvNutrient] = useState<'N' | 'P2O5' | 'K2O' | 'MgO' | 'B2O3'>('N');
   const [convTargetKg, setConvTargetKg] = useState('50');
   const [convProduct, setConvProduct] = useState<KioskFertilizerKey>('urea');
+  const parsedConvTargetKg = parseFlexibleDecimal(convTargetKg);
   const convResult = convertNutrientToKioskProduct(
     convNutrient,
-    Math.max(0, Number(convTargetKg) || 0),
+    Number.isFinite(parsedConvTargetKg) ? Math.max(0, parsedConvTargetKg) : 0,
     convProduct,
     kioskPrices
   );
@@ -124,10 +142,19 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
   const [fertType, setFertType] = useState('Urea (46% N)');
   const [fertBrand, setFertBrand] = useState('');
   const [fertKg, setFertKg] = useState('100');
+  const [fertCostMode, setFertCostMode] = useState<'total' | 'per_sack'>('total');
   const [fertCost, setFertCost] = useState('270000');
+  const [fertSackPrice, setFertSackPrice] = useState('135000');
   const [fertNotes, setFertNotes] = useState('');
   const [fertError, setFertError] = useState<string | null>(null);
   const [fertSaving, setFertSaving] = useState(false);
+
+  const getDefaultSackPriceForType = (typeName: string): number => {
+    const key = inferKioskKeyFromFertilizerName(typeName);
+    if (!key) return 135000;
+    const spec = KIOSK_PRODUCTS.find((p) => p.key === key);
+    return kioskPrices[key] ?? spec?.defaultPrice50kg ?? 135000;
+  };
 
   useEffect(() => {
     if (!showFertForm) return;
@@ -144,6 +171,14 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
     fertilizations.filter((f) => f.id !== editingFert?.id)
   );
 
+  const parsedFertKgPreview = parseFlexibleDecimal(fertKg);
+  const parsedFertSackPricePreview = parseFlexibleDecimal(fertSackPrice);
+  const fertSackCalc = calculateFertilizerCostFromSackPrice(
+    Number.isFinite(parsedFertKgPreview) ? parsedFertKgPreview : 0,
+    Number.isFinite(parsedFertSackPricePreview) ? parsedFertSackPricePreview : 0,
+    fertType
+  );
+
   const realizedTotalKg = fertilizations.reduce((s, f) => s + f.totalKg, 0);
 
   const primaryKioskProducts = KIOSK_PRODUCTS.filter((p) => PRIMARY_KIOSK_KEYS.includes(p.key));
@@ -156,7 +191,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
     e.preventDefault();
     setLabError(null);
     const parseBound = (raw: string, min: number, max: number, fallback: number | undefined) => {
-      const n = Number(raw);
+      const n = parseFlexibleDecimal(raw);
       if (!Number.isFinite(n)) return fallback;
       return Math.max(min, Math.min(max, n));
     };
@@ -186,15 +221,18 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
     try {
       const cleanedPrices: KioskPricesMap = {};
       for (const p of KIOSK_PRODUCTS) {
-        const val = kioskPrices[p.key];
-        if (val !== undefined && Number.isFinite(val)) {
-          cleanedPrices[p.key] = Math.max(0, Math.min(50000000, Math.round(val)));
+        const draftVal = kioskPriceDrafts[p.key];
+        const parsedVal = draftVal !== undefined ? parseFlexibleDecimal(draftVal) : kioskPrices[p.key];
+        if (parsedVal !== undefined && Number.isFinite(parsedVal)) {
+          cleanedPrices[p.key] = Math.max(0, Math.min(50000000, Math.round(parsedVal)));
         }
       }
       await onUpdateBlock({
         ...block,
         kioskPrices: cleanedPrices,
       });
+      setKioskPrices(cleanedPrices);
+      setKioskPriceDrafts(buildKioskDrafts(cleanedPrices));
       setPricesSavedNotice(true);
       setTimeout(() => setPricesSavedNotice(false), 2500);
     } catch (err) {
@@ -208,10 +246,14 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
     setEditingFert(null);
     setFertDate(todayIsoDate());
     setFertStage('AWAL_HUJAN');
-    setFertType('Urea (46% N)');
+    const initType = 'Urea (46% N)';
+    setFertType(initType);
     setFertBrand('');
     setFertKg('100');
-    setFertCost('270000');
+    setFertCostMode('total');
+    const defSack = getDefaultSackPriceForType(initType);
+    setFertSackPrice(formatDecimalDraft(defSack));
+    setFertCost(formatDecimalDraft(defSack * 2));
     setFertNotes('');
     setFertError(null);
     setShowFertForm(true);
@@ -223,24 +265,64 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
     setFertStage(log.stageCode);
     setFertType(log.fertilizerType);
     setFertBrand(log.brandName || '');
-    setFertKg(String(log.totalKg));
-    setFertCost(String(log.totalCostIdr));
+    setFertKg(formatDecimalDraft(log.totalKg));
+    setFertCostMode('total');
+    setFertCost(formatDecimalDraft(log.totalCostIdr));
+    const bagKg = getFertilizerBagWeightKg(log.fertilizerType);
+    const estSack =
+      log.totalKg > 0 && log.totalCostIdr > 0
+        ? Math.round((log.totalCostIdr / log.totalKg) * bagKg)
+        : getDefaultSackPriceForType(log.fertilizerType);
+    setFertSackPrice(formatDecimalDraft(estSack));
     setFertNotes(log.notes || '');
     setFertError(null);
     setShowFertForm(true);
   };
 
+  const handleFertTypeChange = (nextType: string) => {
+    setFertType(nextType);
+    const defaultSack = getDefaultSackPriceForType(nextType);
+    setFertSackPrice(formatDecimalDraft(defaultSack));
+    if (fertCostMode === 'per_sack') {
+      const kgNum = parseFlexibleDecimal(fertKg);
+      if (Number.isFinite(kgNum) && kgNum > 0) {
+        const calc = calculateFertilizerCostFromSackPrice(kgNum, defaultSack, nextType);
+        setFertCost(formatDecimalDraft(calc.totalCostIdr));
+      }
+    }
+  };
+
   const handleSaveFertSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFertError(null);
-    const parsedKg = Number(fertKg);
-    const parsedCost = Number(fertCost);
+    const parsedKg = parseFlexibleDecimal(fertKg);
     if (!Number.isFinite(parsedKg) || parsedKg <= 0) {
       setFertError('Total berat pupuk harus lebih dari 0 kg.');
       return;
     }
-    const totalKg = Math.max(0.5, Math.min(1000000, parsedKg));
-    const totalCostIdr = Number.isFinite(parsedCost) ? Math.max(0, Math.min(5000000000, parsedCost)) : 0;
+    const totalKg = Math.max(0.1, Math.min(1000000, Number(parsedKg.toFixed(2))));
+    const bagWeightKg = getFertilizerBagWeightKg(fertType);
+
+    let totalCostIdr = 0;
+    if (fertCostMode === 'per_sack') {
+      const parsedSackPrice = parseFlexibleDecimal(fertSackPrice);
+      if (!Number.isFinite(parsedSackPrice) || parsedSackPrice < 0) {
+        setFertError('Harga per sak tidak valid. Gunakan angka seperti 135000 atau 135000,5.');
+        return;
+      }
+      totalCostIdr = Math.min(
+        5000000000,
+        calculateFertilizerCostFromSackPrice(totalKg, parsedSackPrice, fertType).totalCostIdr
+      );
+    } else {
+      const parsedCost = parseFlexibleDecimal(fertCost);
+      if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+        setFertError('Total biaya tidak valid. Gunakan angka seperti 270000 atau 270000,5.');
+        return;
+      }
+      totalCostIdr = Math.max(0, Math.min(5000000000, Math.round(parsedCost)));
+    }
+
     const cleanBrand = fertBrand.trim().slice(0, 100);
     const cleanNotes = fertNotes.trim().slice(0, 500);
 
@@ -253,7 +335,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
       fertilizerType: fertType,
       ...(editingFert || cleanBrand ? { brandName: cleanBrand } : {}),
       totalKg,
-      sacks50kg: Number((totalKg / 50).toFixed(2)),
+      sacks50kg: Number((totalKg / bagWeightKg).toFixed(2)),
       totalCostIdr,
       ...(editingFert || cleanNotes ? { notes: cleanNotes } : {}),
     };
@@ -563,23 +645,23 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
           <form onSubmit={handleApplyLabCorrection} className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end">
             <div>
               <label htmlFor="lab-ph" className="block text-[11px] font-semibold mb-1">pH Tanah</label>
-              <input id="lab-ph" type="number" step="0.1" min={3.0} max={9.0} value={soilPh} onChange={(e) => setSoilPh(e.target.value)} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
+              <input id="lab-ph" type="text" inputMode="decimal" value={soilPh} onChange={(e) => setSoilPh(sanitizeDecimalDraft(e.target.value))} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
             </div>
             <div>
               <label htmlFor="lab-n" className="block text-[11px] font-semibold mb-1">Daun N (%)</label>
-              <input id="lab-n" type="number" step="0.05" min={0} max={10} value={leafN} onChange={(e) => setLeafN(e.target.value)} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
+              <input id="lab-n" type="text" inputMode="decimal" value={leafN} onChange={(e) => setLeafN(sanitizeDecimalDraft(e.target.value))} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
             </div>
             <div>
               <label htmlFor="lab-p" className="block text-[11px] font-semibold mb-1">Daun P (%)</label>
-              <input id="lab-p" type="number" step="0.01" min={0} max={5} value={leafP} onChange={(e) => setLeafP(e.target.value)} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
+              <input id="lab-p" type="text" inputMode="decimal" value={leafP} onChange={(e) => setLeafP(sanitizeDecimalDraft(e.target.value))} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
             </div>
             <div>
               <label htmlFor="lab-k" className="block text-[11px] font-semibold mb-1">Daun K (%)</label>
-              <input id="lab-k" type="number" step="0.05" min={0} max={10} value={leafK} onChange={(e) => setLeafK(e.target.value)} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
+              <input id="lab-k" type="text" inputMode="decimal" value={leafK} onChange={(e) => setLeafK(sanitizeDecimalDraft(e.target.value))} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
             </div>
             <div>
               <label htmlFor="lab-mg" className="block text-[11px] font-semibold mb-1">Daun Mg (%)</label>
-              <input id="lab-mg" type="number" step="0.01" min={0} max={5} value={leafMg} onChange={(e) => setLeafMg(e.target.value)} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
+              <input id="lab-mg" type="text" inputMode="decimal" value={leafMg} onChange={(e) => setLeafMg(sanitizeDecimalDraft(e.target.value))} className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums" />
             </div>
             <button type="submit" disabled={labSaving} className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#1B4332] text-white text-xs font-bold hover:bg-[#143326] disabled:opacity-60">
               {labSaving ? 'Menyimpan...' : 'Terapkan'}
@@ -643,10 +725,11 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                   <label htmlFor="conv-kg" className="block text-[11px] font-semibold mb-1">Target Hara Murni (kg)</label>
                   <input
                     id="conv-kg"
-                    type="number"
-                    min={0}
+                    type="text"
+                    inputMode="decimal"
                     value={convTargetKg}
-                    onChange={(e) => setConvTargetKg(e.target.value)}
+                    onChange={(e) => setConvTargetKg(sanitizeDecimalDraft(e.target.value))}
+                    placeholder="Contoh: 50 atau 12,5"
                     className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums"
                   />
                 </div>
@@ -666,7 +749,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                   </select>
                 </div>
               </div>
-              {convResult.requiredKg === 0 && Number(convTargetKg) > 0 ? (
+              {convResult.requiredKg === 0 && (Number.isFinite(parsedConvTargetKg) ? parsedConvTargetKg : 0) > 0 ? (
                 <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
                   Produk <strong>{convResult.productLabel}</strong> tidak mengandung unsur hara <strong>{convNutrient}</strong> (0%). Pilih produk pupuk lain yang sesuai.
                 </div>
@@ -676,7 +759,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                     Kebutuhan <strong>{convResult.productLabel}</strong>:
                   </span>
                   <span className="font-mono tabular-nums font-bold text-[#1B4332] dark:text-emerald-300">
-                    {convResult.requiredKg} kg ({convResult.requiredSacks50kg} sak 50 kg) · {formatIdr(convResult.estimatedCostIdr)}
+                    {convResult.requiredKg} kg ({convResult.requiredSacks} sak {convResult.bagWeightKg} kg) · {formatIdr(convResult.estimatedCostIdr)}
                   </span>
                 </div>
               )}
@@ -729,30 +812,42 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
 
               {/* Compact Inline List / 2-Column Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {displayedKioskProducts.map((p) => (
-                  <div
-                    key={p.key}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
-                  >
-                    <label
-                      htmlFor={`kp-${p.key}`}
-                      className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate"
-                      title={p.label}
+                {displayedKioskProducts.map((p) => {
+                  const bagKg = p.bagWeightKg ?? 50;
+                  return (
+                    <div
+                      key={p.key}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
                     >
-                      {p.label.split('(')[0].trim()}
-                    </label>
-                    <input
-                      id={`kp-${p.key}`}
-                      type="number"
-                      min={0}
-                      value={kioskPrices[p.key] ?? p.defaultPrice50kg}
-                      onChange={(e) =>
-                        setKioskPrices((prev) => ({ ...prev, [p.key]: Math.max(0, Number(e.target.value) || 0) }))
-                      }
-                      className="w-28 min-h-[32px] px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums text-right"
-                    />
-                  </div>
-                ))}
+                      <label
+                        htmlFor={`kp-${p.key}`}
+                        className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate"
+                        title={p.label}
+                      >
+                        {p.label.split('(')[0].trim()}
+                        <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          {' '}({bagKg} kg/sak)
+                        </span>
+                      </label>
+                      <input
+                        id={`kp-${p.key}`}
+                        type="text"
+                        inputMode="decimal"
+                        value={kioskPriceDrafts[p.key] ?? formatDecimalDraft(kioskPrices[p.key] ?? p.defaultPrice50kg)}
+                        onChange={(e) => {
+                          const nextDraft = sanitizeDecimalDraft(e.target.value);
+                          setKioskPriceDrafts((prev) => ({ ...prev, [p.key]: nextDraft }));
+                          const parsed = parseFlexibleDecimal(nextDraft);
+                          if (Number.isFinite(parsed) && parsed >= 0) {
+                            setKioskPrices((prev) => ({ ...prev, [p.key]: Math.max(0, parsed) }));
+                          }
+                        }}
+                        placeholder="0"
+                        className="w-28 min-h-[32px] px-2 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums text-right"
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               <button
@@ -923,7 +1018,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="fert-type" className="block text-xs font-semibold mb-1">Jenis Pupuk</label>
-                  <select id="fert-type" value={fertType} onChange={(e) => setFertType(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
+                  <select id="fert-type" value={fertType} onChange={(e) => handleFertTypeChange(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm">
                     <option value="Urea (46% N)">Urea (46% N)</option>
                     <option value="ZA (21% N + 24% S)">ZA (21% N + 24% S)</option>
                     <option value="SP-36 (36% P2O5)">SP-36 (36% P₂O₅)</option>
@@ -932,7 +1027,7 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                     <option value="NPK Mutiara (16-16-16)">NPK Mutiara (16-16-16)</option>
                     <option value="Dolomit (18% MgO)">Dolomit (18% MgO)</option>
                     <option value="Kieserite (27% MgO)">Kieserite (27% MgO)</option>
-                    <option value="Borate (46% B2O3)">Borate (46% B₂O₃)</option>
+                    <option value="Borate (46% B2O3)">Borate / HGFB (46% B₂O₃ · 25 kg/sak)</option>
                     <option value="Kompos Kulit Kopi">Kompos Kulit Kopi</option>
                   </select>
                 </div>
@@ -942,12 +1037,90 @@ export const KebunPupukView: React.FC<KebunPupukViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="fert-kg" className="block text-xs font-semibold mb-1">Total Berat (kg)</label>
-                  <input id="fert-kg" type="number" min={0.5} step="0.5" required value={fertKg} onChange={(e) => setFertKg(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <input
+                    id="fert-kg"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={fertKg}
+                    onChange={(e) => setFertKg(sanitizeDecimalDraft(e.target.value))}
+                    placeholder="Contoh: 100 atau 12,5"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
                 </div>
                 <div>
-                  <label htmlFor="fert-cost" className="block text-xs font-semibold mb-1">Total Biaya (Rp)</label>
-                  <input id="fert-cost" type="number" min={0} required value={fertCost} onChange={(e) => setFertCost(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <label className="block text-xs font-semibold mb-1">Metode Input Biaya</label>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (fertCostMode === 'per_sack') {
+                          setFertCost(formatDecimalDraft(fertSackCalc.totalCostIdr));
+                        }
+                        setFertCostMode('total');
+                      }}
+                      className={`min-h-[32px] px-2 py-1 rounded-md font-bold transition-colors ${
+                        fertCostMode === 'total'
+                          ? 'bg-[#1B4332] text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Total Langsung
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFertCostMode('per_sack')}
+                      className={`min-h-[32px] px-2 py-1 rounded-md font-bold transition-colors ${
+                        fertCostMode === 'per_sack'
+                          ? 'bg-[#1B4332] text-white'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      Harga per Sak
+                    </button>
+                  </div>
                 </div>
+                {fertCostMode === 'total' ? (
+                  <div className="sm:col-span-2">
+                    <label htmlFor="fert-cost" className="block text-xs font-semibold mb-1">Total Biaya (Rp)</label>
+                    <input
+                      id="fert-cost"
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      value={fertCost}
+                      onChange={(e) => setFertCost(sanitizeDecimalDraft(e.target.value))}
+                      placeholder="Contoh: 270000 atau 270000,5"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div className="sm:col-span-2 space-y-2">
+                    <div>
+                      <label htmlFor="fert-sack-price" className="block text-xs font-semibold mb-1">
+                        Harga per Sak (Rp / {fertSackCalc.bagWeightKg} kg{fertSackCalc.bagWeightKg === 25 ? ' · Khusus Borate/HGFB' : ''})
+                      </label>
+                      <input
+                        id="fert-sack-price"
+                        type="text"
+                        inputMode="decimal"
+                        required
+                        value={fertSackPrice}
+                        onChange={(e) => setFertSackPrice(sanitizeDecimalDraft(e.target.value))}
+                        placeholder="Contoh: 135000 atau 135000,5"
+                        className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                      />
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-700 dark:text-slate-200 font-mono tabular-nums">
+                        {formatNumber(fertSackCalc.sacks, 2)} sak ({fertSackCalc.bagWeightKg} kg/sak)
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-[#1B4332] dark:text-emerald-300">
+                        Total Biaya Otomatis: {formatIdr(fertSackCalc.totalCostIdr)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>

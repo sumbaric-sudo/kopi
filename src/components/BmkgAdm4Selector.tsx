@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, MapPin, RefreshCw, X } from 'lucide-react';
 import { COFFEE_REGION_PRESETS } from '../domain/locationUtils';
 import { normalizeBmkgAdm4 } from '../domain/weatherHybrid';
+import { safeFetchJson } from '../utils/safeFetchJson';
 
 interface WilayahItem {
   code: string;
@@ -79,11 +80,10 @@ export const BmkgAdm4Selector: React.FC<BmkgAdm4SelectorProps> = ({
     const controller = new AbortController();
     setLoadingLevel('prov');
     setLoadError(null);
-    fetch('/api/wilayah/provinces', { signal: controller.signal })
-      .then(async (r) => {
-        const json = await r.json();
-        if (!r.ok) throw new Error(json.error || 'Gagal memuat daftar provinsi.');
-        setProvinces((json.data || []) as WilayahItem[]);
+    safeFetchJson<{ data?: WilayahItem[]; error?: string }>('/api/wilayah/provinces', { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok || !res.data) throw new Error(res.errorMessage || 'Gagal memuat daftar provinsi.');
+        setProvinces(res.data.data || []);
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -102,11 +102,13 @@ export const BmkgAdm4Selector: React.FC<BmkgAdm4SelectorProps> = ({
     const controller = new AbortController();
     setLoadingLevel('reg');
     setLoadError(null);
-    fetch(`/api/wilayah/regencies/${encodeURIComponent(provCode)}`, { signal: controller.signal })
-      .then(async (r) => {
-        const json = await r.json();
-        if (!r.ok) throw new Error(json.error || 'Gagal memuat kabupaten/kota.');
-        setRegencies((json.data || []) as WilayahItem[]);
+    safeFetchJson<{ data?: WilayahItem[]; error?: string }>(
+      `/api/wilayah/regencies/${encodeURIComponent(provCode)}`,
+      { signal: controller.signal }
+    )
+      .then((res) => {
+        if (!res.ok || !res.data) throw new Error(res.errorMessage || 'Gagal memuat kabupaten/kota.');
+        setRegencies(res.data.data || []);
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -125,11 +127,13 @@ export const BmkgAdm4Selector: React.FC<BmkgAdm4SelectorProps> = ({
     const controller = new AbortController();
     setLoadingLevel('dist');
     setLoadError(null);
-    fetch(`/api/wilayah/districts/${encodeURIComponent(regCode)}`, { signal: controller.signal })
-      .then(async (r) => {
-        const json = await r.json();
-        if (!r.ok) throw new Error(json.error || 'Gagal memuat kecamatan.');
-        setDistricts((json.data || []) as WilayahItem[]);
+    safeFetchJson<{ data?: WilayahItem[]; error?: string }>(
+      `/api/wilayah/districts/${encodeURIComponent(regCode)}`,
+      { signal: controller.signal }
+    )
+      .then((res) => {
+        if (!res.ok || !res.data) throw new Error(res.errorMessage || 'Gagal memuat kecamatan.');
+        setDistricts(res.data.data || []);
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -148,11 +152,13 @@ export const BmkgAdm4Selector: React.FC<BmkgAdm4SelectorProps> = ({
     const controller = new AbortController();
     setLoadingLevel('vil');
     setLoadError(null);
-    fetch(`/api/wilayah/villages/${encodeURIComponent(distCode)}`, { signal: controller.signal })
-      .then(async (r) => {
-        const json = await r.json();
-        if (!r.ok) throw new Error(json.error || 'Gagal memuat desa/kelurahan.');
-        setVillages((json.data || []) as WilayahItem[]);
+    safeFetchJson<{ data?: WilayahItem[]; error?: string }>(
+      `/api/wilayah/villages/${encodeURIComponent(distCode)}`,
+      { signal: controller.signal }
+    )
+      .then((res) => {
+        if (!res.ok || !res.data) throw new Error(res.errorMessage || 'Gagal memuat desa/kelurahan.');
+        setVillages(res.data.data || []);
       })
       .catch((err) => {
         if ((err as { name?: string })?.name === 'AbortError') return;
@@ -183,14 +189,14 @@ export const BmkgAdm4Selector: React.FC<BmkgAdm4SelectorProps> = ({
     const controller = new AbortController();
     centroidAbortRef.current = controller;
     setLoadingLevel('coords');
-    fetch(`/api/wilayah/bmkg-lokasi/${encodeURIComponent(code)}`, { signal: controller.signal })
-      .then(async (r) => {
-        if (!r.ok) return;
-        const json = (await r.json()) as {
-          lokasiLabel?: string;
-          lat?: number | null;
-          lng?: number | null;
-        };
+    safeFetchJson<{
+      lokasiLabel?: string;
+      lat?: number | null;
+      lng?: number | null;
+    }>(`/api/wilayah/bmkg-lokasi/${encodeURIComponent(code)}`, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok || !res.data) return;
+        const json = res.data;
         const resolvedLabel = (json.lokasiLabel || fallbackLabel || code).slice(0, 160);
         if (typeof json.lat === 'number' && typeof json.lng === 'number') {
           onChange(code, resolvedLabel, { lat: json.lat, lng: json.lng });

@@ -132,6 +132,7 @@ export interface KioskProductSpec {
   key: KioskFertilizerKey;
   label: string;
   defaultPrice50kg: number;
+  bagWeightKg?: number;
   nPct: number;
   p2o5Pct: number;
   k2oPct: number;
@@ -140,17 +141,51 @@ export interface KioskProductSpec {
 }
 
 export const KIOSK_PRODUCTS: KioskProductSpec[] = [
-  { key: 'urea', label: 'Urea (46% N)', defaultPrice50kg: 135000, nPct: 46, p2o5Pct: 0, k2oPct: 0, mgoPct: 0, b2o3Pct: 0 },
-  { key: 'za', label: 'ZA (21% N + 24% S)', defaultPrice50kg: 115000, nPct: 21, p2o5Pct: 0, k2oPct: 0, mgoPct: 0, b2o3Pct: 0 },
-  { key: 'sp36', label: 'SP-36 (36% P₂O₅)', defaultPrice50kg: 145000, nPct: 0, p2o5Pct: 36, k2oPct: 0, mgoPct: 0, b2o3Pct: 0 },
-  { key: 'kcl', label: 'KCl / MOP (60% K₂O)', defaultPrice50kg: 265000, nPct: 0, p2o5Pct: 0, k2oPct: 60, mgoPct: 0, b2o3Pct: 0 },
-  { key: 'npk_phonska', label: 'NPK Phonska (15-10-12)', defaultPrice50kg: 140000, nPct: 15, p2o5Pct: 10, k2oPct: 12, mgoPct: 0, b2o3Pct: 0 },
-  { key: 'npk_mutiara', label: 'NPK Mutiara (16-16-16)', defaultPrice50kg: 680000, nPct: 16, p2o5Pct: 16, k2oPct: 16, mgoPct: 0, b2o3Pct: 0 },
-  { key: 'dolomit', label: 'Dolomit (18% MgO + 30% CaO)', defaultPrice50kg: 55000, nPct: 0, p2o5Pct: 0, k2oPct: 0, mgoPct: 18, b2o3Pct: 0 },
-  { key: 'kieserite', label: 'Kieserite (27% MgO + 22% S)', defaultPrice50kg: 195000, nPct: 0, p2o5Pct: 0, k2oPct: 0, mgoPct: 27, b2o3Pct: 0 },
-  { key: 'borate', label: 'Borate / HGFB (46% B₂O₃)', defaultPrice50kg: 450000, nPct: 0, p2o5Pct: 0, k2oPct: 0, mgoPct: 0, b2o3Pct: 46 },
-  { key: 'kompos', label: 'Kompos Kulit Kopi / Organik (50 kg)', defaultPrice50kg: 45000, nPct: 1.5, p2o5Pct: 0.8, k2oPct: 2.0, mgoPct: 0.4, b2o3Pct: 0 },
+  { key: 'urea', label: 'Urea (46% N)', defaultPrice50kg: 135000, bagWeightKg: 50, nPct: 46, p2o5Pct: 0, k2oPct: 0, mgoPct: 0, b2o3Pct: 0 },
+  { key: 'za', label: 'ZA (21% N + 24% S)', defaultPrice50kg: 115000, bagWeightKg: 50, nPct: 21, p2o5Pct: 0, k2oPct: 0, mgoPct: 0, b2o3Pct: 0 },
+  { key: 'sp36', label: 'SP-36 (36% P₂O₅)', defaultPrice50kg: 145000, bagWeightKg: 50, nPct: 0, p2o5Pct: 36, k2oPct: 0, mgoPct: 0, b2o3Pct: 0 },
+  { key: 'kcl', label: 'KCl / MOP (60% K₂O)', defaultPrice50kg: 265000, bagWeightKg: 50, nPct: 0, p2o5Pct: 0, k2oPct: 60, mgoPct: 0, b2o3Pct: 0 },
+  { key: 'npk_phonska', label: 'NPK Phonska (15-10-12)', defaultPrice50kg: 140000, bagWeightKg: 50, nPct: 15, p2o5Pct: 10, k2oPct: 12, mgoPct: 0, b2o3Pct: 0 },
+  { key: 'npk_mutiara', label: 'NPK Mutiara (16-16-16)', defaultPrice50kg: 680000, bagWeightKg: 50, nPct: 16, p2o5Pct: 16, k2oPct: 16, mgoPct: 0, b2o3Pct: 0 },
+  { key: 'dolomit', label: 'Dolomit (18% MgO + 30% CaO)', defaultPrice50kg: 55000, bagWeightKg: 50, nPct: 0, p2o5Pct: 0, k2oPct: 0, mgoPct: 18, b2o3Pct: 0 },
+  { key: 'kieserite', label: 'Kieserite (27% MgO + 22% S)', defaultPrice50kg: 195000, bagWeightKg: 50, nPct: 0, p2o5Pct: 0, k2oPct: 0, mgoPct: 27, b2o3Pct: 0 },
+  { key: 'borate', label: 'Borate / HGFB (46% B₂O₃ · 25 kg/sak)', defaultPrice50kg: 450000, bagWeightKg: 25, nPct: 0, p2o5Pct: 0, k2oPct: 0, mgoPct: 0, b2o3Pct: 46 },
+  { key: 'kompos', label: 'Kompos Kulit Kopi / Organik (50 kg)', defaultPrice50kg: 45000, bagWeightKg: 50, nPct: 1.5, p2o5Pct: 0.8, k2oPct: 2.0, mgoPct: 0.4, b2o3Pct: 0 },
 ];
+
+export function getFertilizerBagWeightKg(fertilizerTypeOrKey: string): number {
+  const norm = fertilizerTypeOrKey.toLowerCase();
+  if (norm.includes('borate') || norm.includes('hgfb')) return 25;
+  return 50;
+}
+
+export function inferKioskKeyFromFertilizerName(fertilizerType: string): KioskFertilizerKey | null {
+  const norm = fertilizerType.toLowerCase();
+  if (norm.includes('urea')) return 'urea';
+  if (norm.includes('za')) return 'za';
+  if (norm.includes('sp-36') || norm.includes('sp36')) return 'sp36';
+  if (norm.includes('kcl') || norm.includes('mop')) return 'kcl';
+  if (norm.includes('phonska')) return 'npk_phonska';
+  if (norm.includes('mutiara')) return 'npk_mutiara';
+  if (norm.includes('dolomit')) return 'dolomit';
+  if (norm.includes('kieserite')) return 'kieserite';
+  if (norm.includes('borate') || norm.includes('hgfb')) return 'borate';
+  if (norm.includes('kompos')) return 'kompos';
+  return null;
+}
+
+export function calculateFertilizerCostFromSackPrice(
+  totalKg: number,
+  sackPriceIdr: number,
+  fertilizerTypeOrKey: string
+): { bagWeightKg: number; sacks: number; totalCostIdr: number } {
+  const bagWeightKg = getFertilizerBagWeightKg(fertilizerTypeOrKey);
+  const safeKg = Number.isFinite(totalKg) && totalKg > 0 ? totalKg : 0;
+  const safePrice = Number.isFinite(sackPriceIdr) && sackPriceIdr > 0 ? sackPriceIdr : 0;
+  const sacks = safeKg > 0 ? Number((safeKg / bagWeightKg).toFixed(2)) : 0;
+  const totalCostIdr = safeKg > 0 && safePrice > 0 ? Math.round((safeKg / bagWeightKg) * safePrice) : 0;
+  return { bagWeightKg, sacks, totalCostIdr };
+}
 
 export interface PrecisionDoseResult {
   ageYears: number;
@@ -328,7 +363,8 @@ export function calculatePrecisionCoffeeDose(
   const prices: KioskPricesMap = block.kioskPrices || {};
   const priceOf = (k: KioskFertilizerKey): number => {
     const spec = KIOSK_PRODUCTS.find((p) => p.key === k);
-    return (prices[k] ?? spec?.defaultPrice50kg ?? 150000) / 50;
+    const bagKg = spec?.bagWeightKg ?? getFertilizerBagWeightKg(k);
+    return (prices[k] ?? spec?.defaultPrice50kg ?? 150000) / bagKg;
   };
 
   const estimatedAnnualCostIdr = Math.round(
@@ -434,6 +470,8 @@ export interface KioskConversionResult {
   productLabel: string;
   requiredKg: number;
   requiredSacks50kg: number;
+  bagWeightKg: number;
+  requiredSacks: number;
   estimatedCostIdr: number;
 }
 
@@ -451,15 +489,19 @@ export function convertNutrientToKioskProduct(
   if (nutrientType === 'MgO') pct = spec.mgoPct;
   if (nutrientType === 'B2O3') pct = spec.b2o3Pct;
 
+  const bagWeightKg = spec.bagWeightKg ?? getFertilizerBagWeightKg(spec.key);
   const requiredKg = pct > 0 && targetNutrientKg > 0 ? Number(((targetNutrientKg * 100) / pct).toFixed(1)) : 0;
+  const requiredSacks = Number((requiredKg / bagWeightKg).toFixed(2));
   const requiredSacks50kg = Number((requiredKg / 50).toFixed(2));
   const sackPrice = kioskPrices?.[spec.key] ?? spec.defaultPrice50kg;
-  const estimatedCostIdr = Math.round(requiredSacks50kg * sackPrice);
+  const estimatedCostIdr = Math.round(requiredSacks * sackPrice);
 
   return {
     productLabel: spec.label,
     requiredKg,
     requiredSacks50kg,
+    bagWeightKg,
+    requiredSacks,
     estimatedCostIdr,
   };
 }

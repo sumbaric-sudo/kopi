@@ -2,7 +2,7 @@ export type UserRole = 'farmer_binaan' | 'researcher_admin';
 export type ApprovalStatus = 'pending' | 'approved' | 'suspended' | 'rejected';
 export type DetailMode = 'sederhana' | 'profesional';
 
-export type CoffeeSpecies = 'arabika' | 'robusta' | 'liberika';
+export type CoffeeSpecies = 'arabika' | 'robusta' | 'liberika' | 'tidak_diketahui';
 export type SoilType = 'andisol' | 'latosol' | 'podsolik' | 'alluvial';
 export type Topography = 'datar' | 'bergelombang' | 'berbukit';
 export type SeedQuality = 'unggul_puslitkoka' | 'lokal_seleksi';

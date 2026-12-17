@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bug,
@@ -32,6 +32,8 @@ import {
   type AgroChemicalProductOption,
 } from '../domain/coffeeDoctorEngine';
 import { formatShortDate, todayIsoDate } from '../utils/formatters';
+import { prepareSymptomImageForUpload } from '../utils/imageUpload';
+import { safeFetchJson } from '../utils/safeFetchJson';
 import type {
   CoffeeBlock,
   DetailMode,
@@ -65,8 +67,11 @@ const HOTSPOT_OPT_CHOICES = [
 
 const clampGridDim = (v: number | undefined, fallback: number): number => {
   const n = Math.round(Number(v) || fallback);
-  return Math.max(4, Math.min(25, n));
+  return Math.max(4, Math.min(100, n));
 };
+
+const HOTSPOT_ROWS_PER_PAGE = 16;
+const HOTSPOT_COLS_PER_PAGE = 12;
 
 export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   block,
@@ -159,6 +164,8 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   // Hotspot Grid & Editor State
   const gridRows = clampGridDim(block.hotspotRows, 8);
   const gridCols = clampGridDim(block.hotspotCols, 10);
+  const [rowPage, setRowPage] = useState(0);
+  const [colPage, setColPage] = useState(0);
   const [showGridSizeEditor, setShowGridSizeEditor] = useState(false);
   const [editRowsInput, setEditRowsInput] = useState(String(gridRows));
   const [editColsInput, setEditColsInput] = useState(String(gridCols));
@@ -168,6 +175,9 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   const [hotspotOptType, setHotspotOptType] = useState(HOTSPOT_OPT_CHOICES[0]);
   const [hotspotSeverity, setHotspotSeverity] = useState<'low' | 'medium' | 'high'>('medium');
   const [selectedCell, setSelectedCell] = useState<{ row: number; tree: number } | null>(null);
+  const cellEditorRef = useRef<HTMLFormElement | null>(null);
+  const [optimisticHotspots, setOptimisticHotspots] = useState<Record<string, HotspotTree | null>>({});
+  const pendingQuickKeysRef = useRef<Set<string>>(new Set());
 
   // Detailed Cell Editor draft
   const [cellOptType, setCellOptType] = useState(HOTSPOT_OPT_CHOICES[0]);
@@ -179,7 +189,34 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   useEffect(() => {
     setEditRowsInput(String(clampGridDim(block.hotspotRows, 8)));
     setEditColsInput(String(clampGridDim(block.hotspotCols, 10)));
+    setRowPage(0);
+    setColPage(0);
+    setSelectedCell(null);
+    setOptimisticHotspots({});
   }, [block.id, block.hotspotRows, block.hotspotCols]);
+
+  const effectiveHotspots = useMemo(() => {
+    const byKey = new Map<string, HotspotTree>();
+    for (const h of hotspots) {
+      byKey.set(`${h.rowIndex}_${h.treeIndex}`, h);
+    }
+    for (const [k, val] of Object.entries(optimisticHotspots)) {
+      if (val === null) {
+        byKey.delete(k);
+      } else {
+        byKey.set(k, val);
+      }
+    }
+    return Array.from(byKey.values());
+  }, [hotspots, optimisticHotspots]);
+
+  const findEffectiveHotspot = (rowIndex: number, treeIndex: number): HotspotTree | undefined => {
+    const key = `${rowIndex}_${treeIndex}`;
+    if (Object.prototype.hasOwnProperty.call(optimisticHotspots, key)) {
+      return optimisticHotspots[key] || undefined;
+    }
+    return hotspots.find((h) => h.rowIndex === rowIndex && h.treeIndex === treeIndex);
+  };
 
   useEffect(() => {
     if (!lightboxImage) return;
@@ -215,30 +252,31 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
     setAiResult(null);
 
     try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result || '');
-          const commaIdx = result.indexOf(',');
-          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      const prepared = await prepareSymptomImageForUpload(file);
+      const res = await safeFetchJson<{
+        analysis?: {
+          suspectedCategory: string;
+          targetId: string;
+          suspectedName: string;
+          confidenceLabel: string;
+          visualObservations: string[];
+          immediateFieldSteps: string[];
         };
-        reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-        reader.readAsDataURL(file);
-      });
-
-      const resp = await fetch('/api/coffee-doctor/analyze-photo', {
+        error?: string;
+      }>('/api/coffee-doctor/analyze-photo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: base64,
-          mimeType: file.type || 'image/jpeg',
+          imageBase64: prepared.base64,
+          mimeType: prepared.mimeType,
           notes: optNotesInput,
           species: block.species,
         }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Gagal menganalisis foto.');
-      setAiResult(data.analysis);
+      if (!res.ok || !res.data?.analysis) {
+        throw new Error(res.errorMessage || res.data?.error || 'Gagal menganalisis foto gejala kopi.');
+      }
+      setAiResult(res.data.analysis);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Layanan foto AI tidak tersedia.');
     } finally {
@@ -300,7 +338,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   };
 
   const syncCellEditorDraft = (rowIndex: number, treeIndex: number) => {
-    const existing = hotspots.find((h) => h.rowIndex === rowIndex && h.treeIndex === treeIndex);
+    const existing = findEffectiveHotspot(rowIndex, treeIndex);
     if (existing) {
       setCellOptType(existing.optType);
       setCellStatus(existing.status);
@@ -316,21 +354,23 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
 
   const handleCellClick = async (rowIndex: number, treeIndex: number) => {
     setDiagError(null);
-    setSelectedCell({ row: rowIndex, tree: treeIndex });
-    syncCellEditorDraft(rowIndex, treeIndex);
+    const key = `${rowIndex}_${treeIndex}`;
 
     if (!quickTapMode) {
+      setSelectedCell({ row: rowIndex, tree: treeIndex });
+      syncCellEditorDraft(rowIndex, treeIndex);
+      setTimeout(() => {
+        cellEditorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
       return;
     }
 
-    const existing = hotspots.find((h) => h.rowIndex === rowIndex && h.treeIndex === treeIndex);
+    if (pendingQuickKeysRef.current.has(key)) return;
+    pendingQuickKeysRef.current.add(key);
+
+    const existing = findEffectiveHotspot(rowIndex, treeIndex);
     try {
-      if (existing) {
-        const nextStatus: HotspotTree['status'] =
-          existing.status === 'active' ? 'handling' : existing.status === 'handling' ? 'resolved' : 'active';
-        await onSaveHotspot({ ...existing, status: nextStatus }, false);
-        setCellStatus(nextStatus);
-      } else {
+      if (!existing) {
         const newTree: HotspotTree = {
           id: `hs_${rowIndex}_${treeIndex}_${Date.now()}`,
           ownerUid,
@@ -342,10 +382,43 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
           severity: hotspotSeverity,
           notes: `Sensus Baris ${rowIndex} Pokok ${treeIndex}`.slice(0, 300),
         };
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: newTree }));
         await onSaveHotspot(newTree, true);
+        setSavedNotice(`B${rowIndex}·P${treeIndex} ditandai Aktif Menular (Merah).`);
+      } else if (existing.status === 'active') {
+        const updated: HotspotTree = { ...existing, status: 'handling' };
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: updated }));
+        await onSaveHotspot(updated, false);
+        setSavedNotice(`B${rowIndex}·P${treeIndex} diputar ke Dalam Penanganan (Kuning).`);
+      } else if (existing.status === 'handling') {
+        const updated: HotspotTree = { ...existing, status: 'resolved' };
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: updated }));
+        await onSaveHotspot(updated, false);
+        setSavedNotice(`B${rowIndex}·P${treeIndex} diputar ke Terkendali (Hijau).`);
+      } else if (onDeleteHotspot) {
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: null }));
+        await onDeleteHotspot(existing.id);
+        setSavedNotice(`B${rowIndex}·P${treeIndex} dikembalikan ke status Sehat.`);
+      } else {
+        const updated: HotspotTree = { ...existing, status: 'active' };
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: updated }));
+        await onSaveHotspot(updated, false);
+        setSavedNotice(`B${rowIndex}·P${treeIndex} diputar ke Aktif Menular (Merah).`);
       }
+      setOptimisticHotspots((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
     } catch (err) {
+      setOptimisticHotspots((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
       setDiagError(err instanceof Error ? err.message : 'Gagal memperbarui titik hotspot pohon.');
+    } finally {
+      pendingQuickKeysRef.current.delete(key);
     }
   };
 
@@ -354,44 +427,51 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
     if (!selectedCell) return;
     setDiagError(null);
     setSavingCell(true);
-    const existing = hotspots.find(
-      (h) => h.rowIndex === selectedCell.row && h.treeIndex === selectedCell.tree
-    );
+    const key = `${selectedCell.row}_${selectedCell.tree}`;
+    const existing = findEffectiveHotspot(selectedCell.row, selectedCell.tree);
     const cleanOpt = (cellOptType.trim() || hotspotOptType).slice(0, 60);
     const cleanNotes = cellNotes.trim().slice(0, 300);
 
     try {
       if (existing) {
-        await onSaveHotspot(
-          {
-            ...existing,
-            optType: cleanOpt,
-            status: cellStatus,
-            severity: cellSeverity,
-            ...(cleanNotes ? { notes: cleanNotes } : {}),
-          },
-          false
-        );
+        const updated: HotspotTree = {
+          ...existing,
+          optType: cleanOpt,
+          status: cellStatus,
+          severity: cellSeverity,
+          ...(cleanNotes ? { notes: cleanNotes } : {}),
+        };
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: updated }));
+        await onSaveHotspot(updated, false);
         setSavedNotice(`Titik Baris ${selectedCell.row} · Pokok ${selectedCell.tree} diperbarui.`);
       } else {
-        await onSaveHotspot(
-          {
-            id: `hs_${selectedCell.row}_${selectedCell.tree}_${Date.now()}`,
-            ownerUid,
-            blockId: block.id,
-            rowIndex: selectedCell.row,
-            treeIndex: selectedCell.tree,
-            optType: cleanOpt,
-            status: cellStatus,
-            severity: cellSeverity,
-            ...(cleanNotes ? { notes: cleanNotes } : {}),
-          },
-          true
-        );
+        const created: HotspotTree = {
+          id: `hs_${selectedCell.row}_${selectedCell.tree}_${Date.now()}`,
+          ownerUid,
+          blockId: block.id,
+          rowIndex: selectedCell.row,
+          treeIndex: selectedCell.tree,
+          optType: cleanOpt,
+          status: cellStatus,
+          severity: cellSeverity,
+          ...(cleanNotes ? { notes: cleanNotes } : {}),
+        };
+        setOptimisticHotspots((prev) => ({ ...prev, [key]: created }));
+        await onSaveHotspot(created, true);
         setSavedNotice(`Titik Baris ${selectedCell.row} · Pokok ${selectedCell.tree} ditandai ke peta hotspot.`);
       }
+      setOptimisticHotspots((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
       setTimeout(() => setSavedNotice(null), 3000);
     } catch (err) {
+      setOptimisticHotspots((prev) => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
       setDiagError(err instanceof Error ? err.message : 'Gagal menyimpan titik hotspot.');
     } finally {
       setSavingCell(false);
@@ -410,6 +490,10 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         hotspotRows: rows,
         hotspotCols: cols,
       });
+      setEditRowsInput(String(rows));
+      setEditColsInput(String(cols));
+      setRowPage(0);
+      setColPage(0);
       setShowGridSizeEditor(false);
       setSavedNotice(`Ukuran peta hotspot ${block.blockName} diperbarui menjadi ${rows} baris × ${cols} pokok.`);
       setTimeout(() => setSavedNotice(null), 3000);
@@ -478,8 +562,17 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
   };
 
   const selectedCellHotspot = selectedCell
-    ? hotspots.find((h) => h.rowIndex === selectedCell.row && h.treeIndex === selectedCell.tree) || null
+    ? findEffectiveHotspot(selectedCell.row, selectedCell.tree) || null
     : null;
+  const totalRowPages = Math.max(1, Math.ceil(gridRows / HOTSPOT_ROWS_PER_PAGE));
+  const totalColPages = Math.max(1, Math.ceil(gridCols / HOTSPOT_COLS_PER_PAGE));
+  const activeRowPage = Math.min(rowPage, totalRowPages - 1);
+  const activeColPage = Math.min(colPage, totalColPages - 1);
+  const visibleRowStart = activeRowPage * HOTSPOT_ROWS_PER_PAGE + 1;
+  const visibleRowEnd = Math.min(gridRows, visibleRowStart + HOTSPOT_ROWS_PER_PAGE - 1);
+  const visibleColStart = activeColPage * HOTSPOT_COLS_PER_PAGE + 1;
+  const visibleColEnd = Math.min(gridCols, visibleColStart + HOTSPOT_COLS_PER_PAGE - 1);
+  const visibleColsCount = Math.max(1, visibleColEnd - visibleColStart + 1);
   const sortedFieldLogs = [...fieldLogs].sort((a, b) => b.date.localeCompare(a.date));
   const displayedFieldLogs = showAllFieldLogs ? sortedFieldLogs : sortedFieldLogs.slice(0, 6);
 
@@ -494,46 +587,46 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             Geser horizontal antar panel Hama/OPT, Defisiensi Hara &amp; Peta Hotspot · Merek substitusi &amp; takaran sdm/sdt/tutup botol
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+        <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
+          <div className="inline-flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 max-w-full overflow-x-auto">
             <button
               type="button"
               onClick={() => scrollToPanel('opt')}
-              className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 subView === 'opt'
                   ? 'bg-[#1B4332] text-white'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
             >
-              <Bug className="w-3.5 h-3.5" aria-hidden="true" />
+              <Bug className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Hama &amp; Penyakit (OPT)
             </button>
             <button
               type="button"
               onClick={() => scrollToPanel('hara')}
-              className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 subView === 'hara'
                   ? 'bg-[#1B4332] text-white'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
             >
-              <Leaf className="w-3.5 h-3.5" aria-hidden="true" />
+              <Leaf className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Defisiensi Hara
             </button>
             <button
               type="button"
               onClick={() => scrollToPanel('hotspot')}
-              className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 subView === 'hotspot'
                   ? 'bg-[#1B4332] text-white'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
             >
-              <Grid3X3 className="w-3.5 h-3.5" aria-hidden="true" />
-              Peta Hotspot ({hotspots.length})
+              <Grid3X3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Peta Hotspot ({effectiveHotspots.length})
             </button>
           </div>
-          <div className="hidden sm:inline-flex items-center gap-1">
+          <div className="hidden sm:inline-flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => scrollToPanel(subView === 'hotspot' ? 'hara' : 'opt')}
@@ -571,12 +664,14 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         ref={scrollRailRef}
         onScroll={handleRailScroll}
         aria-label="Panel horizontal Hama & Penyakit, Defisiensi Hara, dan Peta Hotspot"
-        className="flex items-start gap-4 overflow-x-auto snap-x snap-mandatory pb-2.5 scroll-smooth"
+        className="flex items-start gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory pb-2.5 scroll-smooth"
       >
         {/* PANEL 1: HAMA & PENYAKIT (OPT) */}
         <div
           ref={optPanelRef}
-          className="w-[calc(100%-0.5rem)] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-2.5 sm:p-3.5"
+          className={`w-[88vw] max-w-[960px] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-2.5 sm:p-3.5 ${
+            subView !== 'opt' ? 'max-h-[420px] overflow-hidden md:max-h-none md:overflow-visible' : ''
+          }`}
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
           {/* Left selector & Photo screening */}
@@ -671,7 +766,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 <span>{aiLoading ? 'Menganalisis foto gejala...' : 'Pilih / Ambil Foto Gejala Kopi'}</span>
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/*"
                   onChange={(e) => void handlePhotoUpload(e)}
                   className="sr-only"
                 />
@@ -932,7 +1027,9 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         {/* PANEL 2: DEFISIENSI HARA */}
         <div
           ref={haraPanelRef}
-          className="w-[calc(100%-0.5rem)] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-2.5 sm:p-3.5"
+          className={`w-[88vw] max-w-[960px] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-2.5 sm:p-3.5 ${
+            subView !== 'hara' ? 'max-h-[420px] overflow-hidden md:max-h-none md:overflow-visible' : ''
+          }`}
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
           <div className="lg:col-span-5 space-y-3">
@@ -1181,7 +1278,9 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
         {/* PANEL 3: HOTSPOT OPT KRONIS (BARIS x POKOK) + EDIT & BLOK BARU */}
         <section
           ref={hotspotPanelRef}
-          className="w-[calc(100%-0.5rem)] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3"
+          className={`w-[88vw] max-w-[960px] sm:w-[680px] lg:w-[880px] xl:w-[960px] shrink-0 snap-start rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-4 space-y-3 ${
+            subView !== 'hotspot' ? 'max-h-[420px] overflow-hidden md:max-h-none md:overflow-visible' : ''
+          }`}
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -1189,7 +1288,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 Peta Hotspot OPT Kronis ({gridRows} Baris × {gridCols} Pokok) — {block.blockName}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Ketuk sel Baris × Pokok untuk membuka editor rincian titik, atau aktifkan Mode Ketuk Cepat untuk sensus jalan cepat.
+                Ketuk sel Baris × Pokok untuk membuka editor rincian titik, atau aktifkan Mode Ketuk Cepat untuk putar status otomatis tanpa membuka editor.
               </p>
             </div>
 
@@ -1220,13 +1319,13 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
             >
               <div>
                 <label htmlFor="hs-grid-rows" className="block text-[11px] font-semibold mb-1">
-                  Jumlah Baris (4–25)
+                  Jumlah Baris (4–100)
                 </label>
                 <input
                   id="hs-grid-rows"
                   type="number"
                   min={4}
-                  max={25}
+                  max={100}
                   value={editRowsInput}
                   onChange={(e) => setEditRowsInput(e.target.value)}
                   className="w-28 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono tabular-nums"
@@ -1234,13 +1333,13 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
               </div>
               <div>
                 <label htmlFor="hs-grid-cols" className="block text-[11px] font-semibold mb-1">
-                  Pokok per Baris (4–25)
+                  Pokok per Baris (4–100)
                 </label>
                 <input
                   id="hs-grid-cols"
                   type="number"
                   min={4}
-                  max={25}
+                  max={100}
                   value={editColsInput}
                   onChange={(e) => setEditColsInput(e.target.value)}
                   className="w-28 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono tabular-nums"
@@ -1297,7 +1396,11 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
               <input
                 type="checkbox"
                 checked={quickTapMode}
-                onChange={(e) => setQuickTapMode(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setQuickTapMode(checked);
+                  if (checked) setSelectedCell(null);
+                }}
                 className="w-4 h-4 accent-[#1B4332]"
               />
               <span>Mode Ketuk Cepat (Putar Status Otomatis)</span>
@@ -1305,32 +1408,82 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-300">
-            <span>Merah: Aktif Menular ({hotspots.filter((h) => h.status === 'active').length})</span>
-            <span>Kuning: Dalam Penanganan ({hotspots.filter((h) => h.status === 'handling').length})</span>
-            <span>Hijau: Terkendali / Sanitasi ({hotspots.filter((h) => h.status === 'resolved').length})</span>
+            <span>Merah: Aktif Menular ({effectiveHotspots.filter((h) => h.status === 'active').length})</span>
+            <span>Kuning: Dalam Penanganan ({effectiveHotspots.filter((h) => h.status === 'handling').length})</span>
+            <span>Hijau: Terkendali / Sanitasi ({effectiveHotspots.filter((h) => h.status === 'resolved').length})</span>
           </div>
+
+          {(totalRowPages > 1 || totalColPages > 1) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={activeRowPage === 0}
+                  onClick={() => setRowPage((p) => Math.max(0, p - 1))}
+                  className="min-h-[30px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold disabled:opacity-40"
+                >
+                  Baris Sebelumnya
+                </button>
+                <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                  Baris {visibleRowStart}–{visibleRowEnd} / {gridRows}
+                </span>
+                <button
+                  type="button"
+                  disabled={activeRowPage >= totalRowPages - 1}
+                  onClick={() => setRowPage((p) => Math.min(totalRowPages - 1, p + 1))}
+                  className="min-h-[30px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold disabled:opacity-40"
+                >
+                  Baris Berikutnya
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={activeColPage === 0}
+                  onClick={() => setColPage((p) => Math.max(0, p - 1))}
+                  className="min-h-[30px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold disabled:opacity-40"
+                >
+                  ← Pokok
+                </button>
+                <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                  Pokok {visibleColStart}–{visibleColEnd} / {gridCols}
+                </span>
+                <button
+                  type="button"
+                  disabled={activeColPage >= totalColPages - 1}
+                  onClick={() => setColPage((p) => Math.min(totalColPages - 1, p + 1))}
+                  className="min-h-[30px] px-2 py-1 rounded border border-slate-300 dark:border-slate-700 font-semibold disabled:opacity-40"
+                >
+                  Pokok →
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="overflow-x-auto pb-1">
             <div
               className="inline-grid gap-1"
-              style={{ gridTemplateColumns: `40px repeat(${gridCols}, 36px)` }}
+              style={{ gridTemplateColumns: `40px repeat(${visibleColsCount}, 36px)` }}
             >
               <div />
-              {Array.from({ length: gridCols }, (_, t) => (
-                <div key={t} className="text-center text-[11px] font-mono text-slate-500">
-                  P{t + 1}
-                </div>
-              ))}
-              {Array.from({ length: gridRows }, (_, r) => {
-                const rowIdx = r + 1;
+              {Array.from({ length: visibleColsCount }, (_, t) => {
+                const colNum = visibleColStart + t;
+                return (
+                  <div key={colNum} className="text-center text-[11px] font-mono text-slate-500">
+                    P{colNum}
+                  </div>
+                );
+              })}
+              {Array.from({ length: visibleRowEnd - visibleRowStart + 1 }, (_, r) => {
+                const rowIdx = visibleRowStart + r;
                 return (
                   <React.Fragment key={rowIdx}>
                     <div className="flex items-center text-[11px] font-mono font-bold text-slate-500">
                       B{rowIdx}
                     </div>
-                    {Array.from({ length: gridCols }, (_, t) => {
-                      const treeIdx = t + 1;
-                      const found = hotspots.find((h) => h.rowIndex === rowIdx && h.treeIndex === treeIdx);
+                    {Array.from({ length: visibleColsCount }, (_, t) => {
+                      const treeIdx = visibleColStart + t;
+                      const found = findEffectiveHotspot(rowIdx, treeIdx);
                       const isSelected = selectedCell?.row === rowIdx && selectedCell?.tree === treeIdx;
                       return (
                         <button
@@ -1361,8 +1514,9 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
           {/* Interactive Selected Cell Editor Panel */}
           {selectedCell && (
             <form
+              ref={cellEditorRef}
               onSubmit={handleSaveSelectedCell}
-              className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3 text-xs"
+              className="scroll-mb-28 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1440,7 +1594,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 pb-2">
                 {selectedCellHotspot && onDeleteHotspot ? (
                   <button
                     type="button"
@@ -1448,7 +1602,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                       void onDeleteHotspot(selectedCellHotspot.id);
                       setSelectedCell(null);
                     }}
-                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold flex items-center gap-1.5"
+                    className="min-h-[40px] px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold flex items-center gap-1.5"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     Hapus Titik Hotspot
@@ -1461,7 +1615,7 @@ export const DokterKopiView: React.FC<DokterKopiViewProps> = ({
                 <button
                   type="submit"
                   disabled={savingCell}
-                  className="min-h-[38px] px-4 py-1.5 rounded-lg bg-[#1B4332] text-white font-bold hover:bg-[#143326] disabled:opacity-60 flex items-center gap-1.5"
+                  className="min-h-[42px] px-4 py-2 rounded-lg bg-[#1B4332] text-white font-bold hover:bg-[#143326] disabled:opacity-60 flex items-center gap-1.5"
                 >
                   <Check className="w-3.5 h-3.5" aria-hidden="true" />
                   {savingCell

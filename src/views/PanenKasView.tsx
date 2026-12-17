@@ -3,6 +3,7 @@ import { Download, Pencil, Plus, Printer, Search, Trash2, X } from 'lucide-react
 import { DualBarChart } from '../components/SimpleCharts';
 import { convertCoffeeHarvest, summarizeBlockFinancials } from '../domain/harvestCashbookEngine';
 import { downloadTextFile, formatIdr, formatNumber, formatShortDate, todayIsoDate } from '../utils/formatters';
+import { parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -162,26 +163,48 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
     0
   );
 
+  const parsedCherryVal = parseFlexibleDecimal(hCherryKg);
+  const parsedRedVal = parseFlexibleDecimal(hRedPct);
+  const parsedDefectVal = parseFlexibleDecimal(hDefectPct);
+  const parsedMoistureVal = parseFlexibleDecimal(hMoisturePct);
+  const parsedPriceVal = parseFlexibleDecimal(hPrice);
+
   const previewConv = convertCoffeeHarvest({
     species: block.species,
-    cherryKg: Number(hCherryKg) || 0,
-    redCherryPercent: Number(hRedPct) || 90,
+    cherryKg: Number.isFinite(parsedCherryVal) ? Math.max(0, parsedCherryVal) : 0,
+    redCherryPercent: Number.isFinite(parsedRedVal) ? Math.max(0, Math.min(100, parsedRedVal)) : 90,
     processMethod: hProcess,
-    defectPercent: Number(hDefectPct) || 3,
-    moisturePercent: Number(hMoisturePct) || 12.5,
-    pricePerKgIdr: Number(hPrice) || 0,
+    defectPercent: Number.isFinite(parsedDefectVal) ? Math.max(0, Math.min(50, parsedDefectVal)) : 3,
+    moisturePercent: Number.isFinite(parsedMoistureVal) ? Math.max(8, Math.min(25, parsedMoistureVal)) : 12.5,
+    pricePerKgIdr: Number.isFinite(parsedPriceVal) ? Math.max(0, parsedPriceVal) : 0,
     priceUnit: hPriceUnit,
   });
 
   const handleHarvestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setHarvestError(null);
-    const parsedCherry = Number(hCherryKg);
+    const parsedCherry = parseFlexibleDecimal(hCherryKg);
     if (!Number.isFinite(parsedCherry) || parsedCherry <= 0) {
-      setHarvestError('Berat cherry segar harus lebih dari 0 kg.');
+      setHarvestError('Berat cherry segar harus berupa angka valid lebih dari 0 kg.');
       return;
     }
-    const cherryKg = Math.max(0.5, Math.min(1000000, parsedCherry));
+    const parsedRed = parseFlexibleDecimal(hRedPct);
+    const parsedPrice = parseFlexibleDecimal(hPrice);
+    if (!Number.isFinite(parsedRed) || parsedRed < 0 || parsedRed > 100) {
+      setHarvestError('Persentase petik merah harus di antara 0 sampai 100%.');
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setHarvestError('Harga jual harus berupa angka valid >= 0.');
+      return;
+    }
+
+    const cherryKg = Math.max(0.1, Math.min(1000000, parsedCherry));
+    const redCherryPercent = Math.max(0, Math.min(100, parsedRed));
+    const defectPercent = Number.isFinite(parsedDefectVal) ? Math.max(0, Math.min(50, parsedDefectVal)) : 0;
+    const moisturePercent = Number.isFinite(parsedMoistureVal) ? Math.max(8, Math.min(25, parsedMoistureVal)) : 12.5;
+    const pricePerKgIdr = Math.max(0, Math.min(100000000, parsedPrice));
+
     const id = editingHarvest?.id || `harv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cleanNotes = hNotes.trim().slice(0, 500);
     const harvest: HarvestLog = {
@@ -190,13 +213,13 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       blockId: block.id,
       date: hDate,
       cherryKg,
-      redCherryPercent: Math.max(0, Math.min(100, Number(hRedPct) || 0)),
+      redCherryPercent,
       processMethod: hProcess,
-      defectPercent: Math.max(0, Math.min(100, Number(hDefectPct) || 0)),
-      moisturePercent: Math.max(8, Math.min(25, Number(hMoisturePct) || 12.5)),
+      defectPercent,
+      moisturePercent,
       parchmentHsKg: previewConv.parchmentHsKg,
       greenBeanKg: previewConv.greenBeanKg,
-      pricePerKgIdr: Math.max(0, Number(hPrice) || 0),
+      pricePerKgIdr,
       priceUnit: hPriceUnit,
       grossRevenueIdr: previewConv.grossRevenueIdr,
       ...(editingHarvest || cleanNotes ? { notes: cleanNotes } : {}),
@@ -234,6 +257,11 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
     setCashError(null);
     const rawDesc = cDesc.trim().slice(0, 300);
     const description = rawDesc.length >= 2 ? rawDesc : cCategory;
+    const parsedAmount = parseFlexibleDecimal(cAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      setCashError('Nominal transaksi harus berupa angka yang valid.');
+      return;
+    }
     const entry: CashbookEntry = {
       id: editingCash?.id || `cash_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       ownerUid: editingCash?.ownerUid || ownerUid,
@@ -242,7 +270,7 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
       type: cType,
       category: cCategory,
       description,
-      amountIdr: Math.max(0, Math.min(10000000000, Number(cAmount) || 0)),
+      amountIdr: Math.max(0, Math.min(10000000000, Math.round(parsedAmount))),
       ...(editingCash?.linkedHarvestId ? { linkedHarvestId: editingCash.linkedHarvestId } : {}),
     };
     setSavingCash(true);
@@ -705,11 +733,29 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="harv-cherry" className="block text-xs font-semibold mb-1">Berat Cherry Segar (kg)</label>
-                  <input id="harv-cherry" type="number" min={0.5} step="0.5" required value={hCherryKg} onChange={(e) => setHCherryKg(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <input
+                    id="harv-cherry"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={hCherryKg}
+                    onChange={(e) => setHCherryKg(sanitizeDecimalDraft(e.target.value))}
+                    placeholder="Contoh: 500 atau 125,5"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
                 </div>
                 <div>
                   <label htmlFor="harv-red" className="block text-xs font-semibold mb-1">Persentase Petik Merah (%)</label>
-                  <input id="harv-red" type="number" min={0} max={100} required value={hRedPct} onChange={(e) => setHRedPct(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <input
+                    id="harv-red"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={hRedPct}
+                    onChange={(e) => setHRedPct(sanitizeDecimalDraft(e.target.value))}
+                    placeholder="Contoh: 95 atau 92,5"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
                 </div>
                 <div>
                   <label htmlFor="harv-proc" className="block text-xs font-semibold mb-1">Metode Pengolahan</label>
@@ -728,15 +774,38 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
                 </div>
                 <div>
                   <label htmlFor="harv-price" className="block text-xs font-semibold mb-1">Harga Jual (Rp/kg)</label>
-                  <input id="harv-price" type="number" min={0} required value={hPrice} onChange={(e) => setHPrice(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <input
+                    id="harv-price"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={hPrice}
+                    onChange={(e) => setHPrice(sanitizeDecimalDraft(e.target.value))}
+                    placeholder="Contoh: 105000 atau 105000,5"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
                 </div>
                 <div>
                   <label htmlFor="harv-moist" className="block text-xs font-semibold mb-1">Kadar Air Green Bean (%)</label>
-                  <input id="harv-moist" type="number" step="0.1" min={8} max={25} value={hMoisturePct} onChange={(e) => setHMoisturePct(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <input
+                    id="harv-moist"
+                    type="text"
+                    inputMode="decimal"
+                    value={hMoisturePct}
+                    onChange={(e) => setHMoisturePct(sanitizeDecimalDraft(e.target.value))}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
                 </div>
                 <div>
                   <label htmlFor="harv-defect" className="block text-xs font-semibold mb-1">Estimasi Cacat / Defect (%)</label>
-                  <input id="harv-defect" type="number" step="0.5" min={0} max={50} value={hDefectPct} onChange={(e) => setHDefectPct(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                  <input
+                    id="harv-defect"
+                    type="text"
+                    inputMode="decimal"
+                    value={hDefectPct}
+                    onChange={(e) => setHDefectPct(sanitizeDecimalDraft(e.target.value))}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                  />
                 </div>
               </div>
 
@@ -830,7 +899,16 @@ export const PanenKasView: React.FC<PanenKasViewProps> = ({
               </div>
               <div>
                 <label htmlFor="cash-amt" className="block text-xs font-semibold mb-1">Nominal (Rp)</label>
-                <input id="cash-amt" type="number" min={0} required value={cAmount} onChange={(e) => setCAmount(e.target.value)} className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums" />
+                <input
+                  id="cash-amt"
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={cAmount}
+                  onChange={(e) => setCAmount(sanitizeDecimalDraft(e.target.value))}
+                  placeholder="Contoh: 300000 atau 300000,5"
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono tabular-nums"
+                />
               </div>
             </div>
             <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 shrink-0 bg-white dark:bg-slate-900">

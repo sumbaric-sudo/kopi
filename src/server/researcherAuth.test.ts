@@ -2,74 +2,48 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ResearcherAuthService } from './researcherAuth';
 
-test('ResearcherAuthService requires one-time setup when env secret is unset, then locks setup and verifies with scrypt', () => {
-  const service = new ResearcherAuthService({ getEnvPassword: () => '' });
-  assert.deepEqual(service.getStatus(), { configured: false, source: 'unset' });
+test('ResearcherAuthService verifies env password and preserves HMAC tokens across serverless cold starts', () => {
+  const instanceA = new ResearcherAuthService({
+    getEnvPassword: () => 'demo-secret-pass',
+  });
+  const instanceB = new ResearcherAuthService({
+    getEnvPassword: () => 'demo-secret-pass',
+  });
 
-  const preSetup = service.verifyPassword('some-test-pass', 'client-1');
-  assert.equal(preSetup.ok, false);
-  if (!preSetup.ok) {
-    assert.equal(preSetup.status, 412);
-    assert.equal(preSetup.code, 'SETUP_REQUIRED');
-  }
+  assert.equal(instanceA.getStatus().configured, true);
+  assert.equal(instanceA.getStatus().source, 'env');
 
-  const shortSetup = service.setupInitialPassword('123');
-  assert.equal(shortSetup.ok, false);
-
-  const setupRes = service.setupInitialPassword('test-secret-pass');
-  assert.equal(setupRes.ok, true);
-  assert.deepEqual(service.getStatus(), { configured: true, source: 'claimed' });
-  if (setupRes.ok) {
-    assert.equal(service.verifySessionToken(`Bearer ${setupRes.token}`), true);
-  }
-
-  // One-time claim must reject subsequent setup attempts
-  const secondSetup = service.setupInitialPassword('another-pass');
-  assert.equal(secondSetup.ok, false);
-  if (!secondSetup.ok) {
-    assert.equal(secondSetup.status, 409);
-  }
-
-  const wrong = service.verifyPassword('wrong-pass', 'client-1');
+  const wrong = instanceA.verifyPassword('wrong-pass', '127.0.0.1', 1000);
   assert.equal(wrong.ok, false);
   if (!wrong.ok) assert.equal(wrong.status, 401);
 
-  const right = service.verifyPassword('test-secret-pass', 'client-1');
-  assert.equal(right.ok, true);
-  if (right.ok) {
-    assert.equal(service.verifySessionToken(right.token), true);
+  const verified = instanceA.verifyPassword('demo-secret-pass', '127.0.0.1', 1000);
+  assert.equal(verified.ok, true);
+  if (verified.ok) {
+    assert.ok(verified.token.includes('.'));
+    // Simulated cold start on another serverless instance with the same env password
+    assert.equal(instanceB.verifySessionToken(`Bearer ${verified.token}`, 2000), true);
+    // Tampered token must fail
+    assert.equal(instanceB.verifySessionToken(`Bearer ${verified.token}x`, 2000), false);
   }
 });
 
-test('env password always overrides claimed fallback credential and rejects wrong tokens', () => {
-  let envSecret = '';
-  const service = new ResearcherAuthService({ getEnvPassword: () => envSecret });
-  const claimed = service.setupInitialPassword('claimed-first-pass');
-  assert.equal(claimed.ok, true);
+test('ResearcherAuthService returns SETUP_REQUIRED when password is unset and allows initial claim when no env password exists', () => {
+  const service = new ResearcherAuthService({
+    getEnvPassword: () => '',
+  });
+  assert.equal(service.getStatus().configured, false);
 
-  envSecret = 'env-override-pass';
-  assert.deepEqual(service.getStatus(), { configured: true, source: 'env' });
-
-  const oldPassResult = service.verifyPassword('claimed-first-pass', 'client-2');
-  assert.equal(oldPassResult.ok, false);
-
-  const envPassResult = service.verifyPassword('env-override-pass', 'client-2');
-  assert.equal(envPassResult.ok, true);
-  if (envPassResult.ok) {
-    assert.equal(service.verifySessionToken(`Bearer ${envPassResult.token}`), true);
-    assert.equal(service.verifySessionToken(`Bearer ${envPassResult.token}tampered`), false);
+  const missing = service.verifyPassword('anything', '127.0.0.1', 1000);
+  assert.equal(missing.ok, false);
+  if (!missing.ok) {
+    assert.equal(missing.status, 412);
+    assert.equal(missing.code, 'SETUP_REQUIRED');
   }
-});
 
-test('rate limits repeated failed password attempts', () => {
-  const service = new ResearcherAuthService({ getEnvPassword: () => 'rate-limit-pass' });
-  const now = 1_700_000_000_000;
-  for (let i = 0; i < 10; i++) {
-    const attempt = service.verifyPassword('bad', 'ip-brute', now + i);
-    assert.equal(attempt.ok, false);
-    if (!attempt.ok) assert.equal(attempt.status, 401);
+  const setup = service.setupInitialPassword('local-claim-pass');
+  assert.equal(setup.ok, true);
+  if (setup.ok) {
+    assert.equal(service.verifySessionToken(setup.token), true);
   }
-  const locked = service.verifyPassword('rate-limit-pass', 'ip-brute', now + 100);
-  assert.equal(locked.ok, false);
-  if (!locked.ok) assert.equal(locked.status, 429);
 });

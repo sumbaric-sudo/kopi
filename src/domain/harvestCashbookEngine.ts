@@ -29,6 +29,7 @@ const BASE_GREEN_RENDEMEN: Record<CoffeeSpecies, number> = {
   arabika: 0.18, // ~5.5 : 1 cherry to green bean
   robusta: 0.225, // ~4.4 : 1 cherry to green bean
   liberika: 0.145, // ~6.9 : 1 due to thick skin
+  tidak_diketahui: 0.2, // estimasi rata-rata kebun rakyat (~5 : 1)
 };
 
 const PROCESS_HS_FACTOR: Record<ProcessMethod, number> = {

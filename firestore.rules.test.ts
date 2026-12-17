@@ -17,6 +17,8 @@ test('firestore.rules includes default-deny, email_verified, and strict key gate
   assert.ok(rules.includes('incoming().updatedAt == request.time'), 'Strict server timestamp on update');
   assert.ok(rules.includes("incoming().role == 'farmer_binaan'"), 'Self-promotion prevention required');
   assert.ok(rules.includes("incoming().approvalStatus == 'pending'"), 'Self-approval prevention required');
+  assert.ok(rules.includes("'tidak_diketahui'"), 'Unknown coffee species option must be permitted in block rules');
+  assert.ok(rules.includes('data.hotspotRows <= 100') && rules.includes('data.hotspotCols <= 100'), 'Hotspot map up to 100x100 must be permitted in rules');
 });
 
 test('firestore.rules covers every collection declared in firebase-blueprint.json', () => {

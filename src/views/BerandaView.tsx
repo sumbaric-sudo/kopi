@@ -27,6 +27,7 @@ import { summarizeBlockFinancials } from '../domain/harvestCashbookEngine';
 import { buildGoogleMapsExternalUrl } from '../domain/locationUtils';
 import { normalizeBmkgAdm4 } from '../domain/weatherHybrid';
 import { formatIdr, formatNumber, formatShortDate } from '../utils/formatters';
+import { fetchWeatherHybridSafe } from '../utils/locationWeatherClient';
 import type {
   CashbookEntry,
   CoffeeBlock,
@@ -148,18 +149,14 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
       setWeatherLoading(true);
       setWeatherError(null);
       try {
-        const cleanAdm4 = normalizeBmkgAdm4(adm4Code);
-        const query = new URLSearchParams({
-          lat: String(lat),
-          lng: String(lng),
-          t: String(Date.now()),
+        const data = await fetchWeatherHybridSafe({
+          lat,
+          lng,
+          adm4Code,
+          forceRefresh,
+          signal,
         });
-        if (cleanAdm4) query.set('adm4', cleanAdm4);
-        if (forceRefresh) query.set('refresh', '1');
-        const resp = await fetch(`/api/weather?${query.toString()}`, { signal });
-        const json = await resp.json();
-        if (!resp.ok) throw new Error(json.error || 'Cuaca tidak tersedia');
-        setWeather(json as WeatherSummary);
+        setWeather(data);
         const nowTime = new Date();
         setWeatherSyncedAt(
           `${String(nowTime.getHours()).padStart(2, '0')}:${String(nowTime.getMinutes()).padStart(2, '0')}`
@@ -191,27 +188,19 @@ export const BerandaView: React.FC<BerandaViewProps> = ({
     let detectedRegime = block.weatherRegime;
     setWeatherError(null);
     try {
-      const query = new URLSearchParams({
-        lat: String(lat),
-        lng: String(lng),
-        refresh: '1',
-        t: String(Date.now()),
+      const json = await fetchWeatherHybridSafe({
+        lat,
+        lng,
+        adm4Code: cleanAdm4,
+        forceRefresh: true,
       });
-      if (cleanAdm4) query.set('adm4', cleanAdm4);
-      const resp = await fetch(`/api/weather?${query.toString()}`);
-      if (resp.ok) {
-        const json = (await resp.json()) as WeatherSummary;
-        setWeather(json);
-        setWeatherError(null);
-        detectedRegime = json.recommendedRegime;
-        const t = new Date();
-        setWeatherSyncedAt(`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`);
-      } else {
-        const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
-        setWeatherError(errJson.error || 'Prakiraan cuaca sementara tidak merespons');
-      }
-    } catch {
-      setWeatherError('Koneksi cuaca offline saat menyimpan lokasi');
+      setWeather(json);
+      setWeatherError(null);
+      detectedRegime = json.recommendedRegime;
+      const t = new Date();
+      setWeatherSyncedAt(`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`);
+    } catch (err) {
+      setWeatherError(err instanceof Error ? err.message : 'Prakiraan cuaca sementara tidak merespons');
     }
     await onUpdateBlock({
       ...block,

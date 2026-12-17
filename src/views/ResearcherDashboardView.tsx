@@ -23,6 +23,7 @@ import { downloadTextFile, formatIdr, formatNumber } from '../utils/formatters';
 import type {
   CashbookEntry,
   CoffeeBlock,
+  CoffeeSpecies,
   CoopAnnouncement,
   CoopDueRecord,
   CoopSettings,
@@ -80,7 +81,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
   const [showAllDuesRows, setShowAllDuesRows] = useState(false);
 
   // Benchmark multi-year & filter
-  const [speciesFilter, setSpeciesFilter] = useState<'all' | 'arabika' | 'robusta' | 'liberika'>('all');
+  const [speciesFilter, setSpeciesFilter] = useState<'all' | CoffeeSpecies>('all');
   const [benchmarkYear, setBenchmarkYear] = useState<number | 'all'>('all');
   const [benchmarkSearch, setBenchmarkSearch] = useState('');
   const [showAllBenchmark, setShowAllBenchmark] = useState(false);
@@ -592,6 +593,7 @@ export const ResearcherDashboardView: React.FC<ResearcherDashboardViewProps> = (
               <option value="arabika">Arabika</option>
               <option value="robusta">Robusta</option>
               <option value="liberika">Liberika</option>
+              <option value="tidak_diketahui">Tidak Diketahui / Campur</option>
             </select>
           </div>
         </div>

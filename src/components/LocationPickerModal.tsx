@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -23,6 +23,9 @@ import {
   parseCoordinatesInput,
   tileFractionToLatLng,
 } from '../domain/locationUtils';
+import { fetchIpLocationSafe } from '../utils/locationWeatherClient';
+import { parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
+import { safeFetchJson } from '../utils/safeFetchJson';
 import { BmkgAdm4Selector } from './BmkgAdm4Selector';
 
 export type LocationPickerTab = 'gps' | 'manual' | 'map' | 'bmkg';
@@ -64,6 +67,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
   const [lat, setLat] = useState<number>(Number.isFinite(initialLat) ? initialLat : -7.2465);
   const [lng, setLng] = useState<number>(Number.isFinite(initialLng) ? initialLng : 110.0954);
+  const [latDraft, setLatDraft] = useState(
+    (Number.isFinite(initialLat) ? initialLat : -7.2465).toFixed(4)
+  );
+  const [lngDraft, setLngDraft] = useState(
+    (Number.isFinite(initialLng) ? initialLng : 110.0954).toFixed(4)
+  );
   const [rawCoordInput, setRawCoordInput] = useState(
     `${(Number.isFinite(initialLat) ? initialLat : -7.2465).toFixed(4)}, ${(Number.isFinite(initialLng) ? initialLng : 110.0954).toFixed(4)}`
   );
@@ -81,6 +90,15 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [tileErrorCount, setTileErrorCount] = useState(0);
+  const [isDraggingMap, setIsDraggingMap] = useState(false);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startTileX: number;
+    startTileY: number;
+    moved: boolean;
+  } | null>(null);
 
   const isEmbeddedIframe = typeof window !== 'undefined' && window.self !== window.top;
   const googleMapsUrl = buildGoogleMapsExternalUrl(lat, lng);
@@ -113,6 +131,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const syncCoordText = (nextLat: number, nextLng: number) => {
     setLat(nextLat);
     setLng(nextLng);
+    setLatDraft(nextLat.toFixed(4));
+    setLngDraft(nextLng.toFixed(4));
     setRawCoordInput(`${nextLat.toFixed(4)}, ${nextLng.toFixed(4)}`);
   };
 
@@ -206,23 +226,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     setFeedback(null);
     setIpLocLoading(true);
     try {
-      const resp = await fetch('/api/location/ip');
-      const json = (await resp.json()) as {
-        lat?: number;
-        lng?: number;
-        city?: string;
-        region?: string;
-        country?: string;
-        error?: string;
-      };
-      if (!resp.ok || typeof json.lat !== 'number' || typeof json.lng !== 'number') {
-        throw new Error(json.error || 'Gagal memperkirakan lokasi jaringan.');
-      }
-      syncCoordText(json.lat, json.lng);
+      const loc = await fetchIpLocationSafe();
+      syncCoordText(loc.lat, loc.lng);
       setGpsBlockedContext('none');
-      const place = [json.city, json.region, json.country].filter(Boolean).join(', ');
+      const place = [loc.city, loc.region, loc.country].filter(Boolean).join(', ');
       setFeedback(
-        `Perkiraan lokasi jaringan diterapkan${place ? ` (${place})` : ''}. Untuk presisi kebun, rapikan titik pin pada tab 3. Peta & Satelit atau 4. Desa BMKG.`
+        `Perkiraan lokasi jaringan diterapkan${place ? ` (${place})` : ''}. Untuk presisi kebun, geser peta atau pilih pada tab 3. Peta & Satelit / 4. Desa BMKG.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membaca perkiraan lokasi jaringan.');
@@ -238,12 +247,13 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     if (isShortGoogleMapsUrl(text)) {
       setResolvingLink(true);
       try {
-        const resp = await fetch(`/api/maps/resolve?url=${encodeURIComponent(text.trim())}`);
-        const json = (await resp.json()) as { lat?: number; lng?: number; error?: string };
-        if (!resp.ok || typeof json.lat !== 'number' || typeof json.lng !== 'number') {
-          throw new Error(json.error || 'Gagal mengurai tautan pendek Google Maps.');
+        const res = await safeFetchJson<{ lat?: number; lng?: number; error?: string }>(
+          `/api/maps/resolve?url=${encodeURIComponent(text.trim())}`
+        );
+        if (!res.ok || !res.data || typeof res.data.lat !== 'number' || typeof res.data.lng !== 'number') {
+          throw new Error(res.errorMessage || 'Gagal mengurai tautan pendek Google Maps.');
         }
-        return { lat: json.lat, lng: json.lng };
+        return { lat: res.data.lat, lng: res.data.lng };
       } finally {
         setResolvingLink(false);
       }
@@ -274,18 +284,77 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const baseTileX = Math.floor(centerTile.x);
   const baseTileY = Math.floor(centerTile.y);
   const maxTileIdx = Math.pow(2, zoom) - 1;
+  const totalTiles = Math.pow(2, zoom);
   const pinLeftPct = ((centerTile.x - (baseTileX - 1)) / 3) * 100;
   const pinTopPct = ((centerTile.y - (baseTileY - 1)) / 3) * 100;
 
-  const handleMapClick = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Optional pointer capture
+    }
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startTileX: centerTile.x,
+      startTileY: centerTile.y,
+      moved: false,
+    };
+  };
+
+  const handleMapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dxPx = e.clientX - drag.startClientX;
+    const dyPx = e.clientY - drag.startClientY;
+    if (!drag.moved && Math.hypot(dxPx, dyPx) >= 6) {
+      drag.moved = true;
+      setIsDraggingMap(true);
+    }
+    if (!drag.moved) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const deltaTileX = -(dxPx / Math.max(1, rect.width)) * 3;
+    const deltaTileY = -(dyPx / Math.max(1, rect.height)) * 3;
+    const nextTileX = Math.max(0.05, Math.min(totalTiles - 0.05, drag.startTileX + deltaTileX));
+    const nextTileY = Math.max(0.05, Math.min(totalTiles - 0.05, drag.startTileY + deltaTileY));
+    const coords = tileFractionToLatLng(nextTileX, nextTileY, zoom);
+    syncCoordText(coords.lat, coords.lng);
+  };
+
+  const finishMapPointer = (e: React.PointerEvent<HTMLDivElement>, wasCanceled: boolean) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    setIsDraggingMap(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    if (wasCanceled) return;
+
+    if (drag.moved) {
+      setFeedback(`Peta digeser ke ${lat.toFixed(4)}, ${lng.toFixed(4)}.`);
+      setErrorMsg(null);
+      return;
+    }
+
+    // Short tap without drag -> place pin at tapped position
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
     const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-    const clickedTileX = baseTileX - 1 + relX * 3;
-    const clickedTileY = baseTileY - 1 + relY * 3;
+    const clickedTileX = Math.max(0.01, Math.min(totalTiles - 0.01, baseTileX - 1 + relX * 3));
+    const clickedTileY = Math.max(0.01, Math.min(totalTiles - 0.01, baseTileY - 1 + relY * 3));
     const coords = tileFractionToLatLng(clickedTileX, clickedTileY, zoom);
     syncCoordText(coords.lat, coords.lng);
-    setFeedback(`Pin peta digeser ke ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}.`);
+    setFeedback(`Pin peta dipilih di ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}.`);
     setErrorMsg(null);
   };
 
@@ -525,14 +594,18 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                 <label htmlFor="loc-lat" className="block text-[11px] font-semibold mb-1">Latitude (Lintang)</label>
                 <input
                   id="loc-lat"
-                  type="number"
-                  step="0.0001"
-                  min={-90}
-                  max={90}
-                  value={lat}
+                  type="text"
+                  inputMode="decimal"
+                  value={latDraft}
                   onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) syncCoordText(Math.max(-90, Math.min(90, n)), lng);
+                    const sanitized = sanitizeDecimalDraft(e.target.value, true);
+                    setLatDraft(sanitized);
+                    const n = parseFlexibleDecimal(sanitized);
+                    if (Number.isFinite(n)) {
+                      const clamped = Math.max(-90, Math.min(90, n));
+                      setLat(clamped);
+                      setRawCoordInput(`${clamped.toFixed(4)}, ${lng.toFixed(4)}`);
+                    }
                   }}
                   className="w-full min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums"
                 />
@@ -541,14 +614,18 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                 <label htmlFor="loc-lng" className="block text-[11px] font-semibold mb-1">Longitude (Bujur)</label>
                 <input
                   id="loc-lng"
-                  type="number"
-                  step="0.0001"
-                  min={-180}
-                  max={180}
-                  value={lng}
+                  type="text"
+                  inputMode="decimal"
+                  value={lngDraft}
                   onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n)) syncCoordText(lat, Math.max(-180, Math.min(180, n)));
+                    const sanitized = sanitizeDecimalDraft(e.target.value, true);
+                    setLngDraft(sanitized);
+                    const n = parseFlexibleDecimal(sanitized);
+                    if (Number.isFinite(n)) {
+                      const clamped = Math.max(-180, Math.min(180, n));
+                      setLng(clamped);
+                      setRawCoordInput(`${lat.toFixed(4)}, ${clamped.toFixed(4)}`);
+                    }
                   }}
                   className="w-full min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono tabular-nums"
                 />
@@ -722,23 +799,28 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
             {mapView === 'osm' ? (
               <div
-                role="button"
+                role="application"
                 tabIndex={0}
-                aria-label="Peta interaktif pemilihan koordinat lahan kopi"
-                onClick={handleMapClick}
+                aria-label="Peta interaktif pemilihan koordinat lahan kopi. Geser untuk mengarahkan peta atau ketuk untuk memindahkan pin."
+                onPointerDown={handleMapPointerDown}
+                onPointerMove={handleMapPointerMove}
+                onPointerUp={(e) => finishMapPointer(e, false)}
+                onPointerCancel={(e) => finishMapPointer(e, true)}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowUp') handlePanMap(1, 0);
                   if (e.key === 'ArrowDown') handlePanMap(-1, 0);
                   if (e.key === 'ArrowLeft') handlePanMap(0, -1);
                   if (e.key === 'ArrowRight') handlePanMap(0, 1);
                 }}
-                className="relative w-full h-52 sm:h-60 rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden cursor-crosshair bg-emerald-950/10 dark:bg-slate-950 select-none"
+                className={`relative w-full h-52 sm:h-60 rounded-xl border border-slate-300 dark:border-slate-700 overflow-hidden bg-emerald-950/10 dark:bg-slate-950 select-none touch-none ${
+                  isDraggingMap ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
               >
                 {tileErrorCount < 9 ? (
-                  <div className="grid grid-cols-3 grid-rows-3 w-full h-full">
+                  <div className="grid grid-cols-3 grid-rows-3 w-full h-full pointer-events-none">
                     {[-1, 0, 1].map((dy) =>
                       [-1, 0, 1].map((dx) => {
-                        const tx = Math.max(0, Math.min(maxTileIdx, baseTileX + dx));
+                        const tx = ((baseTileX + dx) % totalTiles + totalTiles) % totalTiles;
                         const ty = Math.max(0, Math.min(maxTileIdx, baseTileY + dy));
                         return (
                           <img
@@ -754,9 +836,20 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center text-xs text-slate-600 dark:text-slate-300 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px]">
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-600 dark:text-slate-300 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px]">
                     <p className="font-semibold">Kanvas Koordinat Offline</p>
-                    <p>Ketuk titik mana saja di area ini untuk menggeser koordinat pin secara presisi.</p>
+                    <p>Ketuk atau geser area ini untuk mengatur titik koordinat, atau muat ulang tile peta.</p>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        setTileErrorCount(0);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#1B4332] text-white text-[11px] font-semibold"
+                    >
+                      Muat Ulang Peta OSM
+                    </button>
                   </div>
                 )}
 
@@ -774,7 +867,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   {lat.toFixed(4)}, {lng.toFixed(4)}
                 </div>
                 <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-white/85 dark:bg-slate-900/85 text-[9px] text-slate-500 pointer-events-none">
-                  © OpenStreetMap · Ketuk untuk pindah pin
+                  © OpenStreetMap · Geser / ketuk pindah pin
                 </div>
               </div>
             ) : (

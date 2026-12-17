@@ -408,3 +408,63 @@ test('keyless Google Maps satellite embed URL and coffee presets adm4 validation
   }
 });
 
+import {
+  calculateFertilizerCostFromSackPrice,
+  getFertilizerBagWeightKg,
+  inferKioskKeyFromFertilizerName,
+} from './fertilizerEngine';
+import { getCultivarsBySpecies } from './coffeeCultivars';
+import { parseFlexibleDecimal, sanitizeDecimalDraft } from '../utils/numberInput';
+
+test('parseFlexibleDecimal and sanitizeDecimalDraft accept Indonesian commas and dots seamlessly', () => {
+  assert.equal(sanitizeDecimalDraft('12,50kg'), '12,50');
+  assert.equal(sanitizeDecimalDraft('1.250,5'), '1.250,5');
+  assert.equal(parseFlexibleDecimal('12,5'), 12.5);
+  assert.equal(parseFlexibleDecimal('0.75'), 0.75);
+  assert.equal(parseFlexibleDecimal('92,55'), 92.55);
+  assert.equal(parseFlexibleDecimal('1.250,5'), 1250.5);
+  assert.equal(parseFlexibleDecimal('125000'), 125000);
+  assert.equal(parseFlexibleDecimal('1,250'), 1.25);
+  assert.ok(Number.isNaN(parseFlexibleDecimal('')));
+  assert.ok(Number.isNaN(parseFlexibleDecimal('abc')));
+});
+
+test('fertilizer sack weights use 25 kg/sak for Borate and 50 kg/sak for standard fertilizers', () => {
+  assert.equal(getFertilizerBagWeightKg('borate'), 25);
+  assert.equal(getFertilizerBagWeightKg('Borate / HGFB (B)'), 25);
+  assert.equal(getFertilizerBagWeightKg('urea'), 50);
+  assert.equal(getFertilizerBagWeightKg('NPK Phonska (15-15-15)'), 50);
+  assert.equal(inferKioskKeyFromFertilizerName('Borate / HGFB (B)'), 'borate');
+
+  const borateCost = calculateFertilizerCostFromSackPrice(37.5, 400000, 'Borate / HGFB (B)');
+  assert.equal(borateCost.bagWeightKg, 25);
+  assert.equal(borateCost.sacks, 1.5);
+  assert.equal(borateCost.totalCostIdr, 600000);
+
+  const ureaCost = calculateFertilizerCostFromSackPrice(125, 135000, 'Urea (46% N)');
+  assert.equal(ureaCost.bagWeightKg, 50);
+  assert.equal(ureaCost.sacks, 2.5);
+  assert.equal(ureaCost.totalCostIdr, 337500);
+});
+
+test('tidak_diketahui species and expanded Indonesian cultivar catalog work cleanly', () => {
+  const unknownCultivars = getCultivarsBySpecies('tidak_diketahui');
+  assert.ok(unknownCultivars.some((c) => c.id === 'tidak_diketahui_kebun_rakyat'));
+  assert.ok(getCultivarsBySpecies('arabika').length >= 8);
+  assert.ok(getCultivarsBySpecies('robusta').length >= 8);
+
+  const conv = convertCoffeeHarvest({
+    species: 'tidak_diketahui',
+    cherryKg: 100.5,
+    redCherryPercent: 90.5,
+    processMethod: 'full_washed',
+    defectPercent: 3.5,
+    moisturePercent: 12.5,
+    pricePerKgIdr: 85000,
+    priceUnit: 'green_bean',
+  });
+  assert.ok(conv.greenBeanKg > 15 && conv.greenBeanKg < 25);
+  assert.ok(conv.grossRevenueIdr > 0);
+});
+
+

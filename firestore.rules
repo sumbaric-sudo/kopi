@@ -144,7 +144,7 @@ service cloud.firestore {
         data.blockName is string && data.blockName.size() >= 2 && data.blockName.size() <= 120 &&
         (!('villageName' in data) || (data.villageName is string && data.villageName.size() <= 120)) &&
         (!('farmerGroup' in data) || (data.farmerGroup is string && data.farmerGroup.size() <= 120)) &&
-        data.species in ['arabika', 'robusta', 'liberika'] &&
+        data.species in ['arabika', 'robusta', 'liberika', 'tidak_diketahui'] &&
         data.cultivarId is string && data.cultivarId.size() >= 2 && data.cultivarId.size() <= 60 &&
         data.areaHa is number && data.areaHa > 0 && data.areaHa <= 10000 &&
         data.treeCount is int && data.treeCount >= 1 && data.treeCount <= 5000000 &&
@@ -167,8 +167,8 @@ service cloud.firestore {
         (!('leafP' in data) || (data.leafP is number && data.leafP >= 0 && data.leafP <= 5)) &&
         (!('leafK' in data) || (data.leafK is number && data.leafK >= 0 && data.leafK <= 10)) &&
         (!('leafMg' in data) || (data.leafMg is number && data.leafMg >= 0 && data.leafMg <= 5)) &&
-        (!('hotspotRows' in data) || (data.hotspotRows is int && data.hotspotRows >= 4 && data.hotspotRows <= 30)) &&
-        (!('hotspotCols' in data) || (data.hotspotCols is int && data.hotspotCols >= 4 && data.hotspotCols <= 30)) &&
+        (!('hotspotRows' in data) || (data.hotspotRows is int && data.hotspotRows >= 4 && data.hotspotRows <= 100)) &&
+        (!('hotspotCols' in data) || (data.hotspotCols is int && data.hotspotCols >= 4 && data.hotspotCols <= 100)) &&
         (!('kioskPrices' in data) || (
           data.kioskPrices is map &&
           data.kioskPrices.keys().size() <= 12 &&

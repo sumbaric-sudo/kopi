@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { safeFetchJson } from '../utils/safeFetchJson';
 
 interface ResearcherPasswordModalProps {
   open: boolean;
@@ -14,6 +15,7 @@ export const ResearcherPasswordModal: React.FC<ResearcherPasswordModalProps> = (
 }) => {
   const [statusLoading, setStatusLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [isServerless, setIsServerless] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,12 +33,15 @@ export const ResearcherPasswordModal: React.FC<ResearcherPasswordModalProps> = (
     setConfirmPassword('');
     setShowPassword(false);
 
-    fetch('/api/researcher/status')
-      .then(async (resp) => {
-        const data = (await resp.json()) as { configured?: boolean };
-        if (!cancelled) {
-          setNeedsSetup(!data.configured);
+    safeFetchJson<{ configured?: boolean; serverless?: boolean; error?: string }>('/api/researcher/status')
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.ok || !res.data) {
+          setErrorMsg(res.errorMessage || 'Gagal memeriksa status password Mode Peneliti pada server.');
+          return;
         }
+        setNeedsSetup(!res.data.configured);
+        setIsServerless(Boolean(res.data.serverless));
       })
       .catch(() => {
         if (!cancelled) {
@@ -82,24 +87,23 @@ export const ResearcherPasswordModal: React.FC<ResearcherPasswordModalProps> = (
     setSubmitting(true);
     try {
       const endpoint = needsSetup ? '/api/researcher/setup' : '/api/researcher/verify';
-      const resp = await fetch(endpoint, {
+      const res = await safeFetchJson<{ ok?: boolean; token?: string; error?: string; code?: string }>(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: trimmed }),
       });
-      const json = (await resp.json()) as { ok?: boolean; token?: string; error?: string; code?: string };
 
-      if (!resp.ok || !json.ok || !json.token) {
-        if (json.code === 'SETUP_REQUIRED') {
+      if (!res.ok || !res.data?.ok || !res.data?.token) {
+        if (res.data?.code === 'SETUP_REQUIRED') {
           setNeedsSetup(true);
         }
-        setErrorMsg(json.error || 'Password Mode Peneliti tidak valid.');
+        setErrorMsg(res.data?.error || res.errorMessage || 'Password Mode Peneliti tidak valid.');
         return;
       }
 
-      onUnlocked(json.token);
+      onUnlocked(res.data.token);
     } catch {
-      setErrorMsg('Gagal menghubungi server untuk verifikasi password.');
+      setErrorMsg('Koneksi ke server verifikasi gagal. Periksa jaringan atau ulangi beberapa saat lagi.');
     } finally {
       setSubmitting(false);
     }
@@ -148,7 +152,9 @@ export const ResearcherPasswordModal: React.FC<ResearcherPasswordModalProps> = (
                 <ShieldCheck className="w-4 h-4 text-[#1B4332] dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
                   {needsSetup
-                    ? 'Belum ada password aktif di lingkungan pratinjau ini. Tetapkan password peneliti sekali jalan untuk mengaktifkan akses (atau atur variabel RESEARCHER_MODE_PASSWORD pada Settings → Secrets).'
+                    ? isServerless
+                      ? 'Di Vercel, sangat disarankan mengatur Environment Variable RESEARCHER_MODE_PASSWORD pada Dashboard Vercel → Settings → Environment Variables agar password permanen. Anda tetap dapat mengaktifkan sementara untuk sesi server aktif saat ini.'
+                      : 'Belum ada password aktif di lingkungan pratinjau ini. Tetapkan password peneliti sekali jalan untuk mengaktifkan akses (atau atur variabel RESEARCHER_MODE_PASSWORD pada Settings → Secrets).'
                     : 'Mode Peneliti dilindungi password khusus. Masukkan password Peneliti / Admin untuk membuka data riset lintas desa, iuran koperasi, dan verifikasi anggota.'}
                 </span>
               </div>

@@ -89,7 +89,7 @@
         "blockName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "villageName": { "type": "string", "maxLength": 120 },
         "farmerGroup": { "type": "string", "maxLength": 120 },
-        "species": { "type": "string", "enum": ["arabika", "robusta", "liberika"] },
+        "species": { "type": "string", "enum": ["arabika", "robusta", "liberika", "tidak_diketahui"] },
         "cultivarId": { "type": "string", "minLength": 2, "maxLength": 60 },
         "areaHa": { "type": "number" },
         "treeCount": { "type": "integer" },

@@ -1014,17 +1014,14 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] flex items-center justify-center p-6">
         <div className="text-center space-y-3">
-          <div className="w-14 h-14 mx-auto rounded-2xl border border-[#E6DDD0] dark:border-slate-700 bg-[#F4EDE3] overflow-hidden flex items-center justify-center shadow-xs">
+          <div className="w-28 h-28 sm:w-32 sm:h-32 mx-auto rounded-2xl border border-[#E6DDD0] dark:border-slate-700 bg-[#F7F1E7] overflow-hidden flex items-center justify-center shadow-sm">
             <img
-              src="/assets/aistudio/Gemini_Generated_Image_5b15f622cdad4e6b_f878fee8.jpeg"
+              src="/assets/aistudio/Gemini_Generated_Image_51f58b50a311c037_8bd1541f.jpeg"
               alt="Buku Pakar Kopi"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain"
             />
           </div>
-          <div className="space-y-1">
-            <p className="text-base font-bold text-[#1B4332] dark:text-emerald-300">Buku Pakar Kopi</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Menyiapkan data kebun &amp; sesi pengguna...</p>
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Menyiapkan data kebun &amp; sesi pengguna...</p>
         </div>
       </div>
     );
@@ -1137,7 +1134,7 @@ export default function App() {
   const activeHotspots = activeBlock ? hotspotsByBlock[activeBlock.id] || [] : [];
 
   return (
-    <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-20 md:pb-8 transition-colors">
+    <div className="min-h-screen bg-[#FAFAF7] dark:bg-[#0B1117] text-[#0F172A] dark:text-[#F1F5F9] pb-28 md:pb-10 transition-colors">
       {/* Top Bar: 3-Zone Header Contract */}
       <header className="sticky top-0 z-30 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs no-print">
         <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-3">

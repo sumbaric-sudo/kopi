@@ -8,6 +8,7 @@ export interface ScryptCredential {
 export interface ResearcherAuthStatus {
   configured: boolean;
   source: 'env' | 'claimed' | 'unset';
+  serverless?: boolean;
 }
 
 export interface RateLimitEntry {
@@ -78,8 +79,18 @@ export function verifyResearcherToken(token: string, signingSecret: Buffer, now 
   }
 }
 
+export function isServerlessEnvironment(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.NETLIFY
+  );
+}
+
 export class ResearcherAuthService {
-  private readonly signingSecret: Buffer;
+  private readonly explicitSecret: Buffer | null;
+  private readonly ephemeralSecret: Buffer;
   private readonly getEnvPassword: () => string;
   private claimedCredential: ScryptCredential | null = null;
   private readonly rateLimits = new Map<string, RateLimitEntry>();
@@ -87,19 +98,31 @@ export class ResearcherAuthService {
   constructor(options?: { getEnvPassword?: () => string; sessionSecret?: string }) {
     this.getEnvPassword = options?.getEnvPassword ?? (() => (process.env.RESEARCHER_MODE_PASSWORD || '').trim());
     const rawSecret = options?.sessionSecret ?? (process.env.RESEARCHER_SESSION_SECRET || '').trim();
-    this.signingSecret = rawSecret
+    this.explicitSecret = rawSecret
       ? crypto.createHash('sha256').update(rawSecret, 'utf8').digest()
-      : crypto.randomBytes(32);
+      : null;
+    this.ephemeralSecret = crypto.randomBytes(32);
+  }
+
+  private getSigningSecret(): Buffer {
+    if (this.explicitSecret) return this.explicitSecret;
+    const envPass = this.getEnvPassword();
+    if (envPass.length > 0) {
+      // Deterministic secret across Vercel serverless cold starts when RESEARCHER_MODE_PASSWORD is configured
+      return crypto.createHmac('sha256', 'bpk-researcher-session-v1').update(envPass, 'utf8').digest();
+    }
+    return this.ephemeralSecret;
   }
 
   getStatus(): ResearcherAuthStatus {
+    const serverless = isServerlessEnvironment();
     if (this.getEnvPassword().length > 0) {
-      return { configured: true, source: 'env' };
+      return { configured: true, source: 'env', serverless };
     }
     if (this.claimedCredential) {
-      return { configured: true, source: 'claimed' };
+      return { configured: true, source: 'claimed', serverless };
     }
-    return { configured: false, source: 'unset' };
+    return { configured: false, source: 'unset', serverless };
   }
 
   private isRateLimited(clientKey: string, now = Date.now()): boolean {
@@ -142,7 +165,7 @@ export class ResearcherAuthService {
       };
     }
     this.claimedCredential = hashPasswordScrypt(cleaned);
-    const issued = createResearcherToken(this.signingSecret);
+    const issued = createResearcherToken(this.getSigningSecret());
     return { ok: true, ...issued };
   }
 
@@ -168,7 +191,7 @@ export class ResearcherAuthService {
     if (envPass.length > 0) {
       if (timingSafeSecretMatch(candidate, envPass)) {
         this.clearFailures(clientKey);
-        return { ok: true, ...createResearcherToken(this.signingSecret, now) };
+        return { ok: true, ...createResearcherToken(this.getSigningSecret(), now) };
       }
       this.recordFailure(clientKey, now);
       return { ok: false, status: 401, error: 'Password Mode Peneliti tidak sesuai.' };
@@ -179,13 +202,15 @@ export class ResearcherAuthService {
         ok: false,
         status: 412,
         code: 'SETUP_REQUIRED',
-        error: 'Password Mode Peneliti belum diatur pada server.',
+        error: isServerlessEnvironment()
+          ? 'RESEARCHER_MODE_PASSWORD belum diatur di Environment Variables Vercel. Atur variabel tersebut lalu redeploy, atau tetapkan sementara pada instance ini.'
+          : 'Password Mode Peneliti belum diatur pada server.',
       };
     }
 
     if (verifyPasswordScrypt(candidate, this.claimedCredential)) {
       this.clearFailures(clientKey);
-      return { ok: true, ...createResearcherToken(this.signingSecret, now) };
+      return { ok: true, ...createResearcherToken(this.getSigningSecret(), now) };
     }
 
     this.recordFailure(clientKey, now);
@@ -197,6 +222,16 @@ export class ResearcherAuthService {
     const raw = authHeaderOrToken.startsWith('Bearer ')
       ? authHeaderOrToken.slice(7).trim()
       : authHeaderOrToken.trim();
-    return verifyResearcherToken(raw, this.signingSecret, now);
+    return verifyResearcherToken(raw, this.getSigningSecret(), now);
   }
+}
+
+const GLOBAL_AUTH_KEY = '__bpkSharedResearcherAuth__';
+
+export function getSharedResearcherAuth(): ResearcherAuthService {
+  const g = globalThis as Record<string, unknown>;
+  if (!(g[GLOBAL_AUTH_KEY] instanceof ResearcherAuthService)) {
+    g[GLOBAL_AUTH_KEY] = new ResearcherAuthService();
+  }
+  return g[GLOBAL_AUTH_KEY] as ResearcherAuthService;
 }
